@@ -1,0 +1,6 @@
+{
+  "name": "Coffee Gonya",
+  "description": "Coffee Gonya modern kafe web sitesi, dijital menü, online sipariş, masa rezervasyonu, QR menü ve yönetim paneli.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

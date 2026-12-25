@@ -1,0 +1,289 @@
+import { FormEvent, useEffect, useState } from 'react';
+import { LogOut } from 'lucide-react';
+import { useApp } from '../context/AppContext';
+import type { Order, Reservation } from '../types';
+import {
+  ORDER_STATUS_LABELS,
+  ORDER_TYPE_LABELS,
+  RESERVATION_STATUS_LABELS,
+  formatTRY,
+} from '../utils/pricing';
+
+export function AccountPage() {
+  const { principal, navigate, apiFetch, logout, refreshProfile, showToast } = useApp();
+  const [tab, setTab] = useState<'orders' | 'reservations' | 'profile'>('orders');
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [reservations, setReservations] = useState<Reservation[]>([]);
+  const [fullName, setFullName] = useState(principal?.fullName || '');
+  const [phone, setPhone] = useState(principal?.phone || '');
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+
+  useEffect(() => {
+    if (!principal) {
+      navigate('/giris');
+      return;
+    }
+    setFullName(principal.fullName || '');
+    setPhone(principal.phone || '');
+
+    apiFetch('/api/auth/my-orders')
+      .then((res) => (res.ok ? res.json() : { orders: [] }))
+      .then((data) => setOrders(data.orders ?? []));
+
+    apiFetch('/api/auth/my-reservations')
+      .then((res) => (res.ok ? res.json() : { reservations: [] }))
+      .then((data) => setReservations(data.reservations ?? []));
+  }, [principal, apiFetch, navigate]);
+
+  if (!principal) return null;
+
+  const handleProfileSave = async (e: FormEvent) => {
+    e.preventDefault();
+    const res = await apiFetch('/api/auth/profile', {
+      method: 'PUT',
+      body: JSON.stringify({ fullName, phone }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showToast(data.error || 'Profil güncellenemedi.', 'error');
+      return;
+    }
+    await refreshProfile();
+    showToast('Profil bilgileriniz güncellendi.');
+  };
+
+  const handlePasswordChange = async (e: FormEvent) => {
+    e.preventDefault();
+    const res = await apiFetch('/api/auth/password', {
+      method: 'PUT',
+      body: JSON.stringify({ currentPassword, newPassword }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showToast(data.error || 'Şifre değiştirilemedi.', 'error');
+      return;
+    }
+    setCurrentPassword('');
+    setNewPassword('');
+    showToast('Şifreniz güncellendi.');
+  };
+
+  const handleCancelRes = async (id: number) => {
+    const res = await apiFetch(`/api/auth/my-reservations/${id}/cancel`, {
+      method: 'POST',
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showToast(data.error || 'İptal edilemedi.', 'error');
+      return;
+    }
+    setReservations((prev) => prev.map((r) => (r.id === id ? { ...r, status: 'cancelled' } : r)));
+    showToast('Rezervasyonunuz iptal edildi.', 'info');
+  };
+
+  return (
+    <div className="mx-auto max-w-5xl px-4 py-12 sm:px-6 lg:px-8">
+      <div className="flex flex-col items-start justify-between gap-4 border-b border-[#E8DCCB] pb-8 sm:flex-row sm:items-end">
+        <div>
+          <p className="text-xs font-medium tracking-wider text-[#795548]">Müşteri Paneli</p>
+          <h1 className="mt-1 font-display text-4xl font-semibold text-[#3B2418]">
+            Merhaba, {principal.fullName}
+          </h1>
+          <p className="mt-1 text-sm text-[#5C5149]">{principal.email}</p>
+        </div>
+        <div className="flex gap-2">
+          {principal.role === 'admin' && (
+            <button
+              type="button"
+              onClick={() => navigate('/admin')}
+              className="h-10 rounded-xl bg-[#C89B5C] px-4 text-sm font-medium text-[#26160E]"
+            >
+              Yönetim Paneli
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={logout}
+            className="inline-flex h-10 items-center gap-2 rounded-xl border border-[#3B2418]/25 px-4 text-sm font-medium text-[#3B2418] hover:bg-[#EFE8DC]"
+          >
+            <LogOut className="h-4 w-4" />
+            Çıkış Yap
+          </button>
+        </div>
+      </div>
+
+      <div className="mt-6 flex flex-wrap gap-2">
+        {[
+          { key: 'orders', label: `Siparişlerim (${orders.length})` },
+          { key: 'reservations', label: `Rezervasyonlarım (${reservations.length})` },
+          { key: 'profile', label: 'Profil & Şifre' },
+        ].map((item) => (
+          <button
+            key={item.key}
+            type="button"
+            onClick={() => setTab(item.key as typeof tab)}
+            className={`rounded-xl px-4 py-2 text-sm font-medium transition-colors ${
+              tab === item.key
+                ? 'bg-[#3B2418] text-[#F7F3EC]'
+                : 'bg-[#EFE8DC] text-[#3B2418] hover:bg-[#E8DCCB]'
+            }`}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'orders' && (
+        <div className="mt-8 space-y-4">
+          {orders.length === 0 ? (
+            <p className="rounded-2xl bg-[#EFE8DC]/70 p-8 text-sm text-[#5C5149]">
+              Henüz hesabınıza bağlı bir sipariş bulunmuyor.
+            </p>
+          ) : (
+            orders.map((ord) => (
+              <div key={ord.id} className="rounded-2xl bg-[#EFE8DC]/70 p-6">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E8DCCB] pb-3">
+                  <div>
+                    <span className="font-semibold text-[#3B2418] tabular-nums">{ord.orderNumber}</span>
+                    <span className="mx-2 text-[#C89B5C]">·</span>
+                    <span className="text-xs text-[#795548]">
+                      {ORDER_TYPE_LABELS[ord.orderType] || ord.orderType}
+                    </span>
+                  </div>
+                  <div className="text-sm font-medium text-[#3B2418]">
+                    {ORDER_STATUS_LABELS[ord.status] || ord.status}
+                  </div>
+                </div>
+                <ul className="mt-3 space-y-1 text-sm text-[#5C5149]">
+                  {ord.items?.map((item, idx) => (
+                    <li key={idx} className="flex justify-between">
+                      <span>
+                        {item.quantity}x {item.productNameSnapshot}
+                      </span>
+                      <span className="tabular-nums">{formatTRY(item.lineTotalKurus)}</span>
+                    </li>
+                  ))}
+                </ul>
+                <div className="mt-3 flex justify-between border-t border-[#E8DCCB] pt-3 text-sm font-semibold text-[#3B2418]">
+                  <span>Toplam</span>
+                  <span className="tabular-nums">{formatTRY(ord.totalKurus)}</span>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
+      {tab === 'reservations' && (
+        <div className="mt-8 space-y-4">
+          {reservations.length === 0 ? (
+            <p className="rounded-2xl bg-[#EFE8DC]/70 p-8 text-sm text-[#5C5149]">
+              Henüz rezervasyon geçmişiniz bulunmuyor.
+            </p>
+          ) : (
+            reservations.map((r) => (
+              <div
+                key={r.id}
+                className="flex flex-col justify-between gap-4 rounded-2xl bg-[#EFE8DC]/70 p-6 sm:flex-row sm:items-center"
+              >
+                <div className="text-sm space-y-1">
+                  <p className="font-semibold text-[#3B2418] tabular-nums">
+                    {r.reservationNumber} · {r.date} {r.time}
+                  </p>
+                  <p className="text-[#5C5149]">
+                    {r.guestCount} Kişi · {RESERVATION_STATUS_LABELS[r.status] || r.status}
+                  </p>
+                </div>
+                {r.status !== 'cancelled' && r.status !== 'completed' && (
+                  <button
+                    type="button"
+                    onClick={() => handleCancelRes(r.id)}
+                    className="h-9 rounded-xl border border-red-300 px-4 text-xs font-medium text-red-700 hover:bg-red-50"
+                  >
+                    İptal Et
+                  </button>
+                )}
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
+      {tab === 'profile' && (
+        <div className="mt-8 grid grid-cols-1 gap-8 md:grid-cols-2">
+          <form onSubmit={handleProfileSave} className="space-y-4 rounded-2xl bg-[#EFE8DC]/70 p-6">
+            <h2 className="font-display text-2xl font-semibold text-[#3B2418]">Profil Bilgileri</h2>
+            <div>
+              <label htmlFor="prof-name" className="block text-sm font-medium text-[#3B2418]">
+                Ad Soyad
+              </label>
+              <input
+                id="prof-name"
+                required
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                className="mt-1.5 h-11 w-full rounded-xl border border-[#E8DCCB] bg-white/85 px-3.5 text-sm"
+              />
+            </div>
+            <div>
+              <label htmlFor="prof-phone" className="block text-sm font-medium text-[#3B2418]">
+                Telefon
+              </label>
+              <input
+                id="prof-phone"
+                required
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                className="mt-1.5 h-11 w-full rounded-xl border border-[#E8DCCB] bg-white/85 px-3.5 text-sm"
+              />
+            </div>
+            <button
+              type="submit"
+              className="h-10 rounded-xl bg-[#3B2418] px-5 text-sm font-medium text-[#F7F3EC]"
+            >
+              Bilgileri Güncelle
+            </button>
+          </form>
+
+          <form onSubmit={handlePasswordChange} className="space-y-4 rounded-2xl bg-[#EFE8DC]/70 p-6">
+            <h2 className="font-display text-2xl font-semibold text-[#3B2418]">Şifre Değiştir</h2>
+            <div>
+              <label htmlFor="pw-curr" className="block text-sm font-medium text-[#3B2418]">
+                Mevcut Şifre
+              </label>
+              <input
+                id="pw-curr"
+                type="password"
+                required
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                className="mt-1.5 h-11 w-full rounded-xl border border-[#E8DCCB] bg-white/85 px-3.5 text-sm"
+              />
+            </div>
+            <div>
+              <label htmlFor="pw-new" className="block text-sm font-medium text-[#3B2418]">
+                Yeni Şifre
+              </label>
+              <input
+                id="pw-new"
+                type="password"
+                required
+                minLength={6}
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                className="mt-1.5 h-11 w-full rounded-xl border border-[#E8DCCB] bg-white/85 px-3.5 text-sm"
+              />
+            </div>
+            <button
+              type="submit"
+              className="h-10 rounded-xl bg-[#3B2418] px-5 text-sm font-medium text-[#F7F3EC]"
+            >
+              Şifreyi Güncelle
+            </button>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}

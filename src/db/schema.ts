@@ -1,0 +1,253 @@
+import { relations } from 'drizzle-orm';
+import {
+  boolean,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  serial,
+  text,
+  timestamp,
+} from 'drizzle-orm/pg-core';
+
+export const users = pgTable(
+  'users',
+  {
+    id: serial('id').primaryKey(),
+    uid: text('uid').unique(), // Firebase Auth UID (nullable for email/password accounts)
+    fullName: text('full_name').notNull(),
+    phone: text('phone').notNull().default(''),
+    email: text('email').notNull().unique(),
+    passwordHash: text('password_hash'), // scrypt hash for email/password users
+    role: text('role').notNull().default('customer'), // 'customer' | 'admin'
+    status: text('status').notNull().default('active'), // 'active' | 'blocked'
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [index('idx_users_email').on(table.email), index('idx_users_phone').on(table.phone)],
+);
+
+export const admins = pgTable('admins', {
+  id: serial('id').primaryKey(),
+  username: text('username').notNull().unique(),
+  fullName: text('full_name').notNull(),
+  passwordHash: text('password_hash').notNull(),
+  mustChangePassword: boolean('must_change_password').notNull().default(false),
+  lastLoginAt: timestamp('last_login_at'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const categories = pgTable('categories', {
+  id: serial('id').primaryKey(),
+  name: text('name').notNull(),
+  slug: text('slug').notNull().unique(),
+  description: text('description').notNull().default(''),
+  sortOrder: integer('sort_order').notNull().default(0),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const products = pgTable(
+  'products',
+  {
+    id: serial('id').primaryKey(),
+    categoryId: integer('category_id')
+      .notNull()
+      .references(() => categories.id, { onDelete: 'restrict' }),
+    name: text('name').notNull(),
+    slug: text('slug').notNull().unique(),
+    description: text('description').notNull().default(''),
+    priceKurus: integer('price_kurus').notNull(),
+    imageUrl: text('image_url').notNull().default(''),
+    inStock: boolean('in_stock').notNull().default(true),
+    isFeatured: boolean('is_featured').notNull().default(false),
+    isPopular: boolean('is_popular').notNull().default(false),
+    sortOrder: integer('sort_order').notNull().default(0),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('idx_products_category').on(table.categoryId),
+    index('idx_products_featured').on(table.isFeatured),
+  ],
+);
+
+export const productExtras = pgTable(
+  'product_extras',
+  {
+    id: serial('id').primaryKey(),
+    productId: integer('product_id')
+      .notNull()
+      .references(() => products.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    priceKurus: integer('price_kurus').notNull().default(0),
+    isAvailable: boolean('is_available').notNull().default(true),
+  },
+  (table) => [index('idx_extras_product').on(table.productId)],
+);
+
+export const orders = pgTable(
+  'orders',
+  {
+    id: serial('id').primaryKey(),
+    orderNumber: text('order_number').notNull().unique(),
+    userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
+    tableNumber: integer('table_number'),
+    customerName: text('customer_name').notNull(),
+    customerPhone: text('customer_phone').notNull(),
+    customerEmail: text('customer_email').notNull().default(''),
+    orderType: text('order_type').notNull().default('pickup'), // 'pickup' | 'delivery' | 'dine_in'
+    address: text('address').notNull().default(''),
+    note: text('note').notNull().default(''),
+    paymentMethod: text('payment_method').notNull().default('pay_at_cafe'), // 'cash_on_delivery' | 'pay_at_cafe'
+    subtotalKurus: integer('subtotal_kurus').notNull(),
+    deliveryFeeKurus: integer('delivery_fee_kurus').notNull().default(0),
+    totalKurus: integer('total_kurus').notNull(),
+    status: text('status').notNull().default('new'), // 'new' | 'confirmed' | 'preparing' | 'ready' | 'on_the_way' | 'delivered' | 'cancelled'
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('idx_orders_number').on(table.orderNumber),
+    index('idx_orders_user').on(table.userId),
+    index('idx_orders_status').on(table.status),
+    index('idx_orders_created').on(table.createdAt),
+  ],
+);
+
+export interface OrderExtraSnapshot {
+  id: number;
+  name: string;
+  priceKurus: number;
+}
+
+export const orderItems = pgTable(
+  'order_items',
+  {
+    id: serial('id').primaryKey(),
+    orderId: integer('order_id')
+      .notNull()
+      .references(() => orders.id, { onDelete: 'cascade' }),
+    productId: integer('product_id').references(() => products.id, { onDelete: 'set null' }),
+    productNameSnapshot: text('product_name_snapshot').notNull(),
+    unitPriceKurus: integer('unit_price_kurus').notNull(),
+    extrasSnapshot: jsonb('extras_snapshot').$type<OrderExtraSnapshot[]>().notNull().default([]),
+    extrasTotalKurus: integer('extras_total_kurus').notNull().default(0),
+    quantity: integer('quantity').notNull(),
+    lineTotalKurus: integer('line_total_kurus').notNull(),
+  },
+  (table) => [index('idx_order_items_order').on(table.orderId)],
+);
+
+export const reservations = pgTable(
+  'reservations',
+  {
+    id: serial('id').primaryKey(),
+    reservationNumber: text('reservation_number').notNull().unique(),
+    userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
+    customerName: text('customer_name').notNull(),
+    customerPhone: text('customer_phone').notNull(),
+    customerEmail: text('customer_email').notNull(),
+    date: text('date').notNull(), // YYYY-MM-DD
+    time: text('time').notNull(), // HH:MM
+    guestCount: integer('guest_count').notNull(),
+    specialRequest: text('special_request').notNull().default(''),
+    status: text('status').notNull().default('pending'), // 'pending' | 'confirmed' | 'rejected' | 'cancelled' | 'completed'
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('idx_reservations_date_time').on(table.date, table.time),
+    index('idx_reservations_user').on(table.userId),
+    index('idx_reservations_number').on(table.reservationNumber),
+  ],
+);
+
+export const reviews = pgTable('reviews', {
+  id: serial('id').primaryKey(),
+  customerName: text('customer_name').notNull(),
+  customerTitle: text('customer_title').notNull().default('Misafir'),
+  rating: integer('rating').notNull().default(5),
+  comment: text('comment').notNull(),
+  isApproved: boolean('is_approved').notNull().default(false),
+  isFeatured: boolean('is_featured').notNull().default(false),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const gallery = pgTable('gallery', {
+  id: serial('id').primaryKey(),
+  title: text('title').notNull(),
+  category: text('category').notNull().default('Atmosfer'),
+  imageUrl: text('image_url').notNull(),
+  altText: text('alt_text').notNull().default(''),
+  sortOrder: integer('sort_order').notNull().default(0),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const settings = pgTable('settings', {
+  id: serial('id').primaryKey(),
+  key: text('key').notNull().unique(),
+  value: text('value').notNull().default(''),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const contactMessages = pgTable('contact_messages', {
+  id: serial('id').primaryKey(),
+  fullName: text('full_name').notNull(),
+  email: text('email').notNull(),
+  subject: text('subject').notNull(),
+  message: text('message').notNull(),
+  isRead: boolean('is_read').notNull().default(false),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const cafeTables = pgTable('tables', {
+  id: serial('id').primaryKey(),
+  tableNumber: integer('table_number').notNull().unique(),
+  label: text('label').notNull(),
+  capacity: integer('capacity').notNull().default(4),
+  isActive: boolean('is_active').notNull().default(true),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+// Relations
+export const categoriesRelations = relations(categories, ({ many }) => ({
+  products: many(products),
+}));
+
+export const productsRelations = relations(products, ({ one, many }) => ({
+  category: one(categories, {
+    fields: [products.categoryId],
+    references: [categories.id],
+  }),
+  extras: many(productExtras),
+}));
+
+export const productExtrasRelations = relations(productExtras, ({ one }) => ({
+  product: one(products, {
+    fields: [productExtras.productId],
+    references: [products.id],
+  }),
+}));
+
+export const ordersRelations = relations(orders, ({ one, many }) => ({
+  user: one(users, {
+    fields: [orders.userId],
+    references: [users.id],
+  }),
+  items: many(orderItems),
+}));
+
+export const orderItemsRelations = relations(orderItems, ({ one }) => ({
+  order: one(orders, {
+    fields: [orderItems.orderId],
+    references: [orders.id],
+  }),
+  product: one(products, {
+    fields: [orderItems.productId],
+    references: [products.id],
+  }),
+}));
+
+export const reservationsRelations = relations(reservations, ({ one }) => ({
+  user: one(users, {
+    fields: [reservations.userId],
+    references: [users.id],
+  }),
+}));
