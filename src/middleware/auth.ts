@@ -15,7 +15,7 @@ export interface AuthenticatedPrincipal {
   email?: string;
   username?: string;
   fullName: string;
-  role: 'customer' | 'admin';
+  role: 'customer' | 'admin' | 'staff';
 }
 
 export interface AuthRequest extends Request {
@@ -28,7 +28,12 @@ async function resolveBearerToken(token: string): Promise<AuthenticatedPrincipal
   if (session) {
     if (session.kind === 'admin') {
       const [adminRow] = await db
-        .select({ id: admins.id, username: admins.username, fullName: admins.fullName })
+        .select({
+          id: admins.id,
+          username: admins.username,
+          fullName: admins.fullName,
+          role: admins.role,
+        })
         .from(admins)
         .where(eq(admins.id, session.id))
         .limit(1);
@@ -38,7 +43,7 @@ async function resolveBearerToken(token: string): Promise<AuthenticatedPrincipal
         adminId: adminRow.id,
         username: adminRow.username,
         fullName: adminRow.fullName,
-        role: 'admin',
+        role: adminRow.role === 'staff' ? 'staff' : 'admin',
       };
     }
 
@@ -206,6 +211,20 @@ export const requireAdmin = async (
   await requireAuth(req, res, () => {
     if (req.principal?.role !== 'admin') {
       res.status(403).json({ error: 'Bu alana yalnızca yöneticiler erişebilir.' });
+      return;
+    }
+    next();
+  });
+};
+
+export const requireStaff = async (
+  req: AuthRequest,
+  res: Response,
+  next: NextFunction,
+): Promise<void> => {
+  await requireAuth(req, res, () => {
+    if (req.principal?.role !== 'admin' && req.principal?.role !== 'staff') {
+      res.status(403).json({ error: 'Bu alana yalnızca yöneticiler veya kafe çalışanları erişebilir.' });
       return;
     }
     next();

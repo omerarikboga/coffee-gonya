@@ -24,6 +24,10 @@ export function AccountPage() {
       navigate('/giris');
       return;
     }
+    if (principal.role === 'staff') {
+      navigate('/admin');
+      return;
+    }
     setFullName(principal.fullName || '');
     setPhone(principal.phone || '');
 
@@ -36,7 +40,7 @@ export function AccountPage() {
       .then((data) => setReservations(data.reservations ?? []));
   }, [principal, apiFetch, navigate]);
 
-  if (!principal) return null;
+  if (!principal || principal.role === 'staff') return null;
 
   const handleProfileSave = async (e: FormEvent) => {
     e.preventDefault();

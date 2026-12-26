@@ -9,7 +9,8 @@ import {
 } from '../../utils/pricing';
 
 export function AdminOrdersTab() {
-  const { apiFetch, showToast } = useApp();
+  const { apiFetch, showToast, principal } = useApp();
+  const readOnly = principal?.role === 'staff';
   const [orders, setOrders] = useState<Order[]>([]);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -92,16 +93,22 @@ export function AdminOrdersTab() {
                     {o.address ? ` · ${o.address}` : ''}
                   </p>
                 </div>
-                <select
-                  aria-label={`${o.orderNumber} durumu`}
-                  value={o.status}
-                  onChange={(e) => updateStatus(o.id, e.target.value)}
-                  className="h-9 rounded-xl border border-[#3B2418]/25 bg-white px-3 text-xs font-medium text-[#3B2418]"
-                >
-                  {Object.entries(ORDER_STATUS_LABELS).map(([k, v]) => (
-                    <option key={k} value={k}>{v}</option>
-                  ))}
-                </select>
+                {readOnly ? (
+                  <span className="inline-flex h-9 items-center rounded-xl border border-[#3B2418]/15 bg-white px-3 text-xs font-medium text-[#3B2418]">
+                    {ORDER_STATUS_LABELS[o.status] || o.status}
+                  </span>
+                ) : (
+                  <select
+                    aria-label={`${o.orderNumber} durumu`}
+                    value={o.status}
+                    onChange={(e) => updateStatus(o.id, e.target.value)}
+                    className="h-9 rounded-xl border border-[#3B2418]/25 bg-white px-3 text-xs font-medium text-[#3B2418]"
+                  >
+                    {Object.entries(ORDER_STATUS_LABELS).map(([k, v]) => (
+                      <option key={k} value={k}>{v}</option>
+                    ))}
+                  </select>
+                )}
               </div>
               <div className="mt-3 flex flex-wrap justify-between gap-3 text-sm">
                 <div className="text-[#5C5149]">
@@ -125,7 +132,8 @@ export function AdminOrdersTab() {
 }
 
 export function AdminReservationsTab() {
-  const { apiFetch, showToast } = useApp();
+  const { apiFetch, showToast, principal } = useApp();
+  const readOnly = principal?.role === 'staff';
   const [rows, setRows] = useState<Reservation[]>([]);
   const [dateFilter, setDateFilter] = useState('');
 
@@ -178,7 +186,7 @@ export function AdminReservationsTab() {
               <th className="py-2 pr-3 font-medium">Tarih / Saat</th>
               <th className="py-2 pr-3 font-medium">Kişi</th>
               <th className="py-2 pr-3 font-medium">Durum</th>
-              <th className="py-2 text-right font-medium">İşlem</th>
+              {!readOnly && <th className="py-2 text-right font-medium">İşlem</th>}
             </tr>
           </thead>
           <tbody className="divide-y divide-[#E8DCCB]/70">
@@ -195,13 +203,15 @@ export function AdminReservationsTab() {
                 <td className="py-3 pr-3 text-xs font-medium text-[#3B2418]">
                   {RESERVATION_STATUS_LABELS[r.status] || r.status}
                 </td>
-                <td className="py-3 text-right">
-                  <div className="inline-flex flex-wrap justify-end gap-1.5">
-                    <button type="button" onClick={() => updateStatus(r.id, 'confirmed')} className="rounded-lg bg-[#3B2418] px-2.5 py-1 text-xs text-[#F7F3EC]">Onayla</button>
-                    <button type="button" onClick={() => updateStatus(r.id, 'rejected')} className="rounded-lg border border-red-300 px-2.5 py-1 text-xs text-red-700">Reddet</button>
-                    <button type="button" onClick={() => updateStatus(r.id, 'completed')} className="rounded-lg border border-[#3B2418]/25 px-2.5 py-1 text-xs text-[#3B2418]">Tamamlandı</button>
-                  </div>
-                </td>
+                {!readOnly && (
+                  <td className="py-3 text-right">
+                    <div className="inline-flex flex-wrap justify-end gap-1.5">
+                      <button type="button" onClick={() => updateStatus(r.id, 'confirmed')} className="rounded-lg bg-[#3B2418] px-2.5 py-1 text-xs text-[#F7F3EC]">Onayla</button>
+                      <button type="button" onClick={() => updateStatus(r.id, 'rejected')} className="rounded-lg border border-red-300 px-2.5 py-1 text-xs text-red-700">Reddet</button>
+                      <button type="button" onClick={() => updateStatus(r.id, 'completed')} className="rounded-lg border border-[#3B2418]/25 px-2.5 py-1 text-xs text-[#3B2418]">Tamamlandı</button>
+                    </div>
+                  </td>
+                )}
               </tr>
             ))}
           </tbody>

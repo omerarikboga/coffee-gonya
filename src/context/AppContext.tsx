@@ -44,6 +44,27 @@ interface AppContextValue {
 const AppContext = createContext<AppContextValue | null>(null);
 
 const CART_STORAGE_KEY = 'coffee_gonya_cart_v1';
+const SESSION_STORAGE_KEY = 'coffee_gonya_session_v1';
+
+function readStoredToken(): string | null {
+  try {
+    return window.localStorage.getItem(SESSION_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredToken(token: string | null): void {
+  try {
+    if (token) {
+      window.localStorage.setItem(SESSION_STORAGE_KEY, token);
+    } else {
+      window.localStorage.removeItem(SESSION_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
 
 function readStoredCart(): CartItem[] {
   try {
@@ -68,8 +89,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return Number.isInteger(m) && m > 0 ? m : null;
   });
 
-  // In-memory auth session token only
-  const [authToken, setAuthToken] = useState<string | null>(null);
+  // Session token is persisted in localStorage so page refreshes keep the user signed in
+  const [authToken, setAuthToken] = useState<string | null>(() => readStoredToken());
   const [principal, setPrincipal] = useState<Principal | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
@@ -130,6 +151,46 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     void refreshSettings();
   }, [refreshSettings]);
 
+  // Restore stored session on first load / page refresh
+  useEffect(() => {
+    let cancelled = false;
+    const stored = readStoredToken();
+    if (!stored) {
+      setAuthReady(true);
+      return;
+    }
+
+    (async () => {
+      try {
+        const res = await fetch('/api/auth/me', {
+          headers: { Authorization: `Bearer ${stored}` },
+        });
+        if (cancelled) return;
+        if (res.ok) {
+          const data = await res.json();
+          if (!cancelled) {
+            setAuthToken(stored);
+            setPrincipal(data.principal);
+          }
+        } else if (res.status === 401 || res.status === 403) {
+          writeStoredToken(null);
+          if (!cancelled) {
+            setAuthToken(null);
+            setPrincipal(null);
+          }
+        }
+      } catch (err) {
+        console.error('Session restore error:', err);
+      } finally {
+        if (!cancelled) setAuthReady(true);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const apiFetch = useCallback(
     async (input: string, init: RequestInit = {}) => {
       const headers = new Headers(init.headers);
@@ -169,9 +230,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (res.ok) {
         const data = await res.json();
         setPrincipal(data.principal);
-      } else if (!overrideToken) {
-        setPrincipal(null);
-        setAuthToken(null);
+      } else {
+        if (!overrideToken) {
+          setPrincipal(null);
+          setAuthToken(null);
+          writeStoredToken(null);
+        }
       }
     },
     [authToken],
@@ -179,7 +243,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (fbUser) => {
-      if (fbUser && !authToken) {
+      if (fbUser && !readStoredToken()) {
         try {
           const idToken = await fbUser.getIdToken();
           const res = await fetch('/api/auth/me', {
@@ -193,17 +257,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           console.error('Firebase sync error:', err);
         }
       }
-      setAuthReady(true);
     });
     return () => unsub();
-  }, [authToken]);
+  }, []);
 
   const setSession = useCallback((token: string, nextPrincipal: Principal) => {
+    writeStoredToken(token);
     setAuthToken(token);
     setPrincipal(nextPrincipal);
   }, []);
 
   const logout = useCallback(async () => {
+    writeStoredToken(null);
     setAuthToken(null);
     setPrincipal(null);
     try {

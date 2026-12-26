@@ -30,6 +30,7 @@ export const admins = pgTable('admins', {
   id: serial('id').primaryKey(),
   username: text('username').notNull().unique(),
   fullName: text('full_name').notNull(),
+  role: text('role').notNull().default('admin'), // 'admin' | 'staff'
   passwordHash: text('password_hash').notNull(),
   mustChangePassword: boolean('must_change_password').notNull().default(false),
   lastLoginAt: timestamp('last_login_at'),

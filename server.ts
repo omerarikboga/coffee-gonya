@@ -7,7 +7,7 @@ import express from 'express';
 import { createServer as createViteServer } from 'vite';
 import { publicRouter } from './src/server/publicRoutes.ts';
 import { authRouter } from './src/server/authRoutes.ts';
-import { adminRouter } from './src/server/adminRoutes.ts';
+import { adminRouter, operationsRouter } from './src/server/adminRoutes.ts';
 
 async function startServer() {
   const app = express();
@@ -24,6 +24,7 @@ async function startServer() {
   // API routes
   app.use('/api', publicRouter);
   app.use('/api/auth', authRouter);
+  app.use('/api/admin', operationsRouter);
   app.use('/api/admin', adminRouter);
 
   app.use('/api/*', (_req, res) => {

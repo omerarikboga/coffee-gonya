@@ -39,7 +39,7 @@ export interface SessionPayload {
   id: number;
   email?: string;
   username?: string;
-  role: 'customer' | 'admin';
+  role: 'customer' | 'admin' | 'staff';
   exp: number;
 }
 

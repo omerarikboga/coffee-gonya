@@ -10,6 +10,7 @@ import {
   Settings,
   ShoppingBag,
   Star,
+  UserCog,
   Users,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
@@ -18,6 +19,7 @@ import { CoffeeLogo } from '../components/CoffeeLogo';
 import { AdminDashboardTab } from './admin/AdminDashboardTab';
 import { AdminMenuTab } from './admin/AdminMenuTab';
 import { AdminOrdersTab, AdminReservationsTab } from './admin/AdminOperationsTab';
+import { AdminStaffTab } from './admin/AdminStaffTab';
 import {
   AdminCustomersTab,
   AdminGalleryTab,
@@ -33,6 +35,7 @@ type AdminTab =
   | 'orders'
   | 'reservations'
   | 'customers'
+  | 'staff'
   | 'reviews'
   | 'gallery'
   | 'messages'
@@ -45,12 +48,15 @@ const SIDEBAR_ITEMS: Array<{ key: AdminTab; label: string; icon: typeof LayoutDa
   { key: 'reservations', label: 'Rezervasyonlar', icon: CalendarDays },
   { key: 'menu', label: 'Ürün & Kategori', icon: Coffee },
   { key: 'customers', label: 'Müşteriler', icon: Users },
+  { key: 'staff', label: 'Çalışanlar', icon: UserCog },
   { key: 'reviews', label: 'Yorumlar', icon: Star },
   { key: 'gallery', label: 'Galeri', icon: ImageIcon },
   { key: 'messages', label: 'Mesajlar', icon: Mail },
   { key: 'tables', label: 'QR Masalar', icon: QrCode },
   { key: 'settings', label: 'Ayarlar & İçerik', icon: Settings },
 ];
+
+const STAFF_TABS: AdminTab[] = ['orders', 'reservations'];
 
 export function AdminPage() {
   const { principal, authReady, setSession, refreshProfile, logout, navigate, showToast } = useApp();
@@ -88,7 +94,7 @@ export function AdminPage() {
         setError(data.error || 'Kurulum tamamlanamadı.');
         return;
       }
-      setSession(data.token, { kind: 'admin', ...data.admin, role: 'admin' });
+      setSession(data.token, { kind: 'admin', ...data.admin, role: data.admin.role === 'staff' ? 'staff' : 'admin' });
       setNeedsSetup(false);
       showToast('Yönetici hesabı oluşturuldu.');
     } catch {
@@ -113,8 +119,9 @@ export function AdminPage() {
         setError(data.error || 'Giriş bilgileri hatalı.');
         return;
       }
-      setSession(data.token, { kind: 'admin', ...data.admin, role: 'admin' });
-      showToast('Yönetim paneline giriş yapıldı.');
+      const role = data.admin.role === 'staff' ? 'staff' : 'admin';
+      setSession(data.token, { kind: 'admin', ...data.admin, role });
+      showToast(role === 'staff' ? 'Çalışan paneline giriş yapıldı.' : 'Yönetim paneline giriş yapıldı.');
     } catch {
       setError('Bağlantı hatası.');
     } finally {
@@ -141,7 +148,7 @@ export function AdminPage() {
     );
   }
 
-  if (!principal || principal.role !== 'admin') {
+  if (!principal || (principal.role !== 'admin' && principal.role !== 'staff')) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center bg-[#F7F3EC] px-4 py-12">
         <button type="button" onClick={() => navigate('/')} className="mb-8">
@@ -151,12 +158,12 @@ export function AdminPage() {
         <div className="w-full max-w-md rounded-2xl bg-[#EFE8DC] p-8 shadow-sm">
           <p className="text-xs font-medium tracking-wider text-[#795548]">Yönetim Paneli</p>
           <h1 className="mt-1 font-display text-3xl font-semibold text-[#3B2418]">
-            {needsSetup ? 'İlk Yönetici Kurulumu' : 'Yönetici Girişi'}
+            {needsSetup ? 'İlk Yönetici Kurulumu' : 'Yönetici / Çalışan Girişi'}
           </h1>
           <p className="mt-2 text-sm text-[#5C5149]">
             {needsSetup
               ? 'İlk yönetici hesabınızı oluşturarak Coffee Gonya yönetim panelini güvenle başlatın.'
-              : 'Devam etmek için yönetici hesabınızla oturum açın.'}
+              : 'Yönetici veya kafe çalışanı hesabınızla oturum açın.'}
           </p>
 
           <form onSubmit={needsSetup ? handleSetup : handleLogin} className="mt-6 space-y-4">
@@ -244,6 +251,12 @@ export function AdminPage() {
     );
   }
 
+  const isStaff = principal.role === 'staff';
+  const visibleItems = isStaff
+    ? SIDEBAR_ITEMS.filter((item) => STAFF_TABS.includes(item.key))
+    : SIDEBAR_ITEMS;
+  const currentTab: AdminTab = isStaff && !STAFF_TABS.includes(activeTab) ? 'orders' : activeTab;
+
   return (
     <div className="flex min-h-screen flex-col lg:flex-row">
       {/* Sidebar */}
@@ -255,9 +268,9 @@ export function AdminPage() {
         </div>
 
         <nav className="flex gap-1 overflow-x-auto p-3 lg:flex-col lg:space-y-1" aria-label="Yönetim menüsü">
-          {SIDEBAR_ITEMS.map((item) => {
+          {visibleItems.map((item) => {
             const Icon = item.icon;
-            const active = activeTab === item.key;
+            const active = currentTab === item.key;
             return (
               <button
                 key={item.key}
@@ -278,6 +291,9 @@ export function AdminPage() {
 
         <div className="hidden border-t border-[#E8DCCB]/15 p-4 lg:block">
           <p className="text-xs text-[#E8DCCB]/65">{principal.fullName}</p>
+          <p className="mt-0.5 text-[11px] font-medium text-[#C89B5C]">
+            {isStaff ? 'Kafe Çalışanı' : 'Yönetici'}
+          </p>
           <button
             type="button"
             onClick={logout}
@@ -293,30 +309,49 @@ export function AdminPage() {
       <div className="flex-1 bg-[#F7F3EC] p-5 sm:p-8 lg:p-10">
         <div className="mb-8 flex items-center justify-between gap-4 border-b border-[#E8DCCB] pb-5">
           <div>
-            <p className="text-xs font-medium tracking-wider text-[#795548]">Coffee Gonya Yönetim</p>
+            <p className="text-xs font-medium tracking-wider text-[#795548]">
+              {isStaff ? 'Coffee Gonya Çalışan Paneli' : 'Coffee Gonya Yönetim'}
+            </p>
             <h1 className="mt-1 font-display text-3xl font-semibold text-[#3B2418] sm:text-4xl">
-              {SIDEBAR_ITEMS.find((i) => i.key === activeTab)?.label}
+              {SIDEBAR_ITEMS.find((i) => i.key === currentTab)?.label}
             </h1>
           </div>
-          <button
-            type="button"
-            onClick={() => navigate('/')}
-            className="h-9 rounded-xl border border-[#3B2418]/25 px-4 text-xs font-medium text-[#3B2418] hover:bg-[#EFE8DC]"
-          >
-            Siteyi Görüntüle
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => navigate('/')}
+              className="h-9 rounded-xl border border-[#3B2418]/25 px-4 text-xs font-medium text-[#3B2418] hover:bg-[#EFE8DC]"
+            >
+              Siteyi Görüntüle
+            </button>
+            <button
+              type="button"
+              onClick={logout}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#3B2418]/25 px-3 text-xs font-medium text-[#3B2418] hover:bg-[#EFE8DC] lg:hidden"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              Çıkış
+            </button>
+          </div>
         </div>
 
-        {activeTab === 'dashboard' && <AdminDashboardTab />}
-        {activeTab === 'menu' && <AdminMenuTab />}
-        {activeTab === 'orders' && <AdminOrdersTab />}
-        {activeTab === 'reservations' && <AdminReservationsTab />}
-        {activeTab === 'customers' && <AdminCustomersTab />}
-        {activeTab === 'reviews' && <AdminReviewsTab />}
-        {activeTab === 'gallery' && <AdminGalleryTab />}
-        {activeTab === 'messages' && <AdminMessagesTab />}
-        {activeTab === 'tables' && <AdminTablesTab />}
-        {activeTab === 'settings' && <AdminSettingsTab />}
+        {isStaff && (
+          <p className="mb-5 rounded-xl border border-[#E8DCCB] bg-[#EFE8DC]/70 px-4 py-3 text-xs text-[#5C5149]">
+            Çalışan hesabıyla yalnızca siparişleri ve rezervasyonları görüntüleyebilirsiniz.
+          </p>
+        )}
+
+        {currentTab === 'dashboard' && <AdminDashboardTab />}
+        {currentTab === 'menu' && <AdminMenuTab />}
+        {currentTab === 'orders' && <AdminOrdersTab />}
+        {currentTab === 'reservations' && <AdminReservationsTab />}
+        {currentTab === 'customers' && <AdminCustomersTab />}
+        {currentTab === 'staff' && <AdminStaffTab />}
+        {currentTab === 'reviews' && <AdminReviewsTab />}
+        {currentTab === 'gallery' && <AdminGalleryTab />}
+        {currentTab === 'messages' && <AdminMessagesTab />}
+        {currentTab === 'tables' && <AdminTablesTab />}
+        {currentTab === 'settings' && <AdminSettingsTab />}
       </div>
     </div>
   );

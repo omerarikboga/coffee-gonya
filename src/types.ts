@@ -122,7 +122,7 @@ export interface Principal {
   email?: string;
   phone?: string;
   username?: string;
-  role: 'customer' | 'admin';
+  role: 'customer' | 'admin' | 'staff';
   mustChangePassword?: boolean;
 }
 

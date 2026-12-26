@@ -127,12 +127,23 @@ authRouter.get('/me', requireAuth, async (req: AuthRequest, res) => {
           id: admins.id,
           username: admins.username,
           fullName: admins.fullName,
+          role: admins.role,
           mustChangePassword: admins.mustChangePassword,
         })
         .from(admins)
         .where(eq(admins.id, req.principal.adminId!))
         .limit(1);
-      res.json({ principal: { kind: 'admin', role: 'admin', ...admin } });
+      if (!admin) {
+        res.status(404).json({ error: 'Yönetici hesabı bulunamadı.' });
+        return;
+      }
+      res.json({
+        principal: {
+          kind: 'admin',
+          ...admin,
+          role: admin.role === 'staff' ? 'staff' : 'admin',
+        },
+      });
       return;
     }
 
@@ -317,7 +328,10 @@ authRouter.post('/my-reservations/:id/cancel', requireAuth, async (req: AuthRequ
 authRouter.get('/admin/status', async (_req, res) => {
   try {
     const hasEnvPasscode = Boolean(process.env['ADMIN_PASSCODE']?.trim());
-    const [{ total }] = await db.select({ total: count() }).from(admins);
+    const [{ total }] = await db
+      .select({ total: count() })
+      .from(admins)
+      .where(eq(admins.role, 'admin'));
     res.json({
       hasEnvPasscode,
       hasAdminAccount: Number(total) > 0,
@@ -350,13 +364,17 @@ authRouter.post('/admin/setup', async (req, res) => {
 
   try {
     const created = await db.transaction(async (tx) => {
-      const [{ total }] = await tx.select({ total: count() }).from(admins);
+      const [{ total }] = await tx
+        .select({ total: count() })
+        .from(admins)
+        .where(eq(admins.role, 'admin'));
       if (Number(total) > 0) return null;
       const [row] = await tx
         .insert(admins)
         .values({
           username: parsed.data.username.toLowerCase(),
           fullName: parsed.data.fullName,
+          role: 'admin',
           passwordHash: hashPassword(parsed.data.password),
           mustChangePassword: false,
         })
@@ -397,70 +415,53 @@ authRouter.post('/admin/login', async (req, res) => {
     return;
   }
 
+  const username = parsed.data.username.toLowerCase();
+  const envPasscode = process.env['ADMIN_PASSCODE']?.trim();
+
   try {
-    const envPasscode = process.env['ADMIN_PASSCODE']?.trim();
-    if (envPasscode && safeCompareStrings(parsed.data.password, envPasscode)) {
-      const username = parsed.data.username.toLowerCase();
-      let [adminRow] = await db.select().from(admins).where(eq(admins.username, username)).limit(1);
-      if (!adminRow) {
-        [adminRow] = await db
-          .insert(admins)
-          .values({
-            username,
-            fullName: 'Coffee Gonya Yönetici',
-            passwordHash: hashPassword(envPasscode),
-            lastLoginAt: new Date(),
-          })
-          .returning();
-      } else {
-        await db.update(admins).set({ lastLoginAt: new Date() }).where(eq(admins.id, adminRow.id));
+    let [row] = await db.select().from(admins).where(eq(admins.username, username)).limit(1);
+
+    if (row) {
+      // Kayıtlı yönetici veya çalışan hesabı: şifre hash'i doğrulanır
+      if (!verifyPassword(parsed.data.password, row.passwordHash)) {
+        res.status(401).json({ error: 'Kullanıcı adı veya şifre hatalı.' });
+        return;
       }
-      const token = signSessionToken({
-        kind: 'admin',
-        id: adminRow.id,
-        username: adminRow.username,
-        role: 'admin',
-      });
-      res.json({
-        token,
-        admin: {
-          id: adminRow.id,
-          username: adminRow.username,
-          fullName: adminRow.fullName,
+    } else if (envPasscode && safeCompareStrings(parsed.data.password, envPasscode)) {
+      // ADMIN_PASSCODE ile ilk yönetici hesabını otomatik oluştur
+      [row] = await db
+        .insert(admins)
+        .values({
+          username,
+          fullName: 'Coffee Gonya Yönetici',
           role: 'admin',
-        },
-      });
+          passwordHash: hashPassword(envPasscode),
+          lastLoginAt: new Date(),
+        })
+        .returning();
+    } else {
+      res.status(401).json({ error: 'Kullanıcı adı veya şifre hatalı.' });
       return;
     }
 
-    const [adminRow] = await db
-      .select()
-      .from(admins)
-      .where(eq(admins.username, parsed.data.username.toLowerCase()))
-      .limit(1);
+    await db.update(admins).set({ lastLoginAt: new Date() }).where(eq(admins.id, row.id));
 
-    if (!adminRow || !verifyPassword(parsed.data.password, adminRow.passwordHash)) {
-      res.status(401).json({ error: 'Yönetici kullanıcı adı veya şifre hatalı.' });
-      return;
-    }
-
-    await db.update(admins).set({ lastLoginAt: new Date() }).where(eq(admins.id, adminRow.id));
-
+    const role = row.role === 'staff' ? 'staff' : 'admin';
     const token = signSessionToken({
       kind: 'admin',
-      id: adminRow.id,
-      username: adminRow.username,
-      role: 'admin',
+      id: row.id,
+      username: row.username,
+      role,
     });
 
     res.json({
       token,
       admin: {
-        id: adminRow.id,
-        username: adminRow.username,
-        fullName: adminRow.fullName,
-        mustChangePassword: adminRow.mustChangePassword,
-        role: 'admin',
+        id: row.id,
+        username: row.username,
+        fullName: row.fullName,
+        mustChangePassword: row.mustChangePassword,
+        role,
       },
     });
   } catch (error) {

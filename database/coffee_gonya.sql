@@ -17,11 +17,15 @@ CREATE TABLE IF NOT EXISTS admins (
   id SERIAL PRIMARY KEY,
   username TEXT NOT NULL UNIQUE,
   full_name TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'admin',
   password_hash TEXT NOT NULL,
   must_change_password BOOLEAN NOT NULL DEFAULT FALSE,
   last_login_at TIMESTAMP,
   created_at TIMESTAMP NOT NULL DEFAULT NOW()
 );
+
+-- Mevcut veritabanlarını çalışan (staff) rolüyle uyumlu hale getir
+ALTER TABLE admins ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'admin';
 
 CREATE TABLE IF NOT EXISTS categories (
   id SERIAL PRIMARY KEY,

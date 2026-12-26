@@ -51,11 +51,12 @@ Yerel veritabanı `.pgdata/` klasöründe saklanır (git tarafından yok sayıl�
 - **Masa Rezervasyonu:** Saat dilimi bazlı canlı kapasite kontrolü, çakışma engelleme, rezervasyon sorgulama ve iptal.
 - **Müşteri Üyeliği:** E-posta/telefon ile kayıt ve giriş, Google ile giriş, profil düzenleme, şifre değiştirme, geçmiş siparişler ve rezervasyonlar.
 - **Yönetim Paneli (`/admin`):** İstatistikler ve 7 günlük ciro grafiği, ürün/kategori CRUD ve görsel yükleme, sipariş ve rezervasyon yönetimi, müşteri yönetimi, yorum onaylama, galeri, gelen mesajlar, QR masa kodu üretimi/indirme ve genel site ayarları.
+- **Yönetici ve Çalışan Girişi:** `/admin` ekranından hem yöneticiler hem de kafe çalışanları kendi kullanıcı adı ve şifreleriyle giriş yapar. Yönetici panelindeki **Çalışanlar** sekmesinden çalışan hesabı oluşturulabilir, şifresi sıfırlanabilir veya hesap silinebilir. Çalışanlar yalnızca **Siparişler** ve **Rezervasyonlar** sekmelerini görüntüleyebilir; diğer tüm yönetim işlemleri sunucu tarafında engellenir. Giriş oturumu sayfa yenilendiğinde korunur.
 
 ## Güvenlik ve Veritabanı
 
 - Canlı uygulama **PostgreSQL** ve **Drizzle ORM** üzerinde çalışır (`database/coffee_gonya.sql` referans şema olarak eklenmiştir).
-- Şifreler `scrypt` ile özetlenir, oturum belirteçleri bellekte tutulur ve yönetici rotaları sunucu tarafında doğrulanır.
+- Şifreler `scrypt` ile özetlenir. Oturum belirteçleri tarayıcıda `localStorage` içinde saklanır (sayfa yenilendiğinde oturum korunur); çıkış yapıldığında silinir. Yönetici ve çalışan rotaları sunucu tarafında rol bazlı doğrulanır.
 - İlk kez `/admin` adresini açtığınızda `ADMIN_PASSCODE` ortam değişkeni ayarlı değilse güvenli ilk yönetici kurulum ekranı açılır.
 
 ## Ödeme ve Bildirim Notu

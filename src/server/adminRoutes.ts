@@ -2,11 +2,12 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Router } from 'express';
-import { asc, desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq } from 'drizzle-orm';
 import QRCode from 'qrcode';
 import { z } from 'zod';
 import { db } from '../db/index.ts';
 import {
+  admins,
   cafeTables,
   categories,
   contactMessages,
@@ -20,9 +21,15 @@ import {
   settings,
   users,
 } from '../db/schema.ts';
-import { requireAdmin } from '../middleware/auth.ts';
+import { requireAdmin, requireStaff } from '../middleware/auth.ts';
+import { hashPassword } from '../lib/security.ts';
 import { isValidSafeUrl, slugifyTr } from '../utils/pricing.ts';
 
+// Sipariş ve rezervasyon görüntüleme: yöneticiler ve kafe çalışanları
+export const operationsRouter = Router();
+operationsRouter.use(requireStaff);
+
+// Diğer tüm yönetim işlemleri: yalnızca yöneticiler
 export const adminRouter = Router();
 adminRouter.use(requireAdmin);
 
@@ -326,7 +333,7 @@ adminRouter.delete('/products/:id', async (req, res) => {
 });
 
 // Orders management
-adminRouter.get('/orders', async (req, res) => {
+operationsRouter.get('/orders', async (req, res) => {
   try {
     const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
     const dateFilter = typeof req.query.date === 'string' ? req.query.date.trim() : '';
@@ -385,7 +392,7 @@ adminRouter.patch('/orders/:id/status', async (req, res) => {
 });
 
 // Reservations management
-adminRouter.get('/reservations', async (req, res) => {
+operationsRouter.get('/reservations', async (req, res) => {
   try {
     const dateFilter = typeof req.query.date === 'string' ? req.query.date.trim() : '';
     const rows = dateFilter
@@ -739,5 +746,128 @@ adminRouter.put('/settings', async (req, res) => {
   } catch (error) {
     console.error('Settings update error:', error);
     res.status(500).json({ error: 'Ayarlar kaydedilemedi.' });
+  }
+});
+
+// Staff (cafe employees) management - admin only
+const staffCreateSchema = z.object({
+  username: z
+    .string()
+    .trim()
+    .min(3)
+    .max(40)
+    .regex(/^[a-zA-Z0-9._-]+$/),
+  fullName: z.string().trim().min(2).max(80),
+  password: z.string().min(6).max(100),
+});
+
+adminRouter.get('/staff', async (_req, res) => {
+  try {
+    const rows = await db
+      .select({
+        id: admins.id,
+        username: admins.username,
+        fullName: admins.fullName,
+        role: admins.role,
+        lastLoginAt: admins.lastLoginAt,
+        createdAt: admins.createdAt,
+      })
+      .from(admins)
+      .where(eq(admins.role, 'staff'))
+      .orderBy(desc(admins.createdAt));
+    res.json({ staff: rows });
+  } catch (error) {
+    console.error('Staff list error:', error);
+    res.status(500).json({ error: 'Çalışanlar yüklenemedi.' });
+  }
+});
+
+adminRouter.post('/staff', async (req, res) => {
+  const parsed = staffCreateSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({
+      error: 'Kullanıcı adı en az 3 karakter (harf, rakam, . _ -), şifre en az 6 karakter olmalıdır.',
+    });
+    return;
+  }
+  const username = parsed.data.username.toLowerCase();
+  try {
+    const [existing] = await db
+      .select({ id: admins.id })
+      .from(admins)
+      .where(eq(admins.username, username))
+      .limit(1);
+    if (existing) {
+      res.status(409).json({ error: 'Bu kullanıcı adı zaten kullanılıyor.' });
+      return;
+    }
+    const [row] = await db
+      .insert(admins)
+      .values({
+        username,
+        fullName: parsed.data.fullName,
+        role: 'staff',
+        passwordHash: hashPassword(parsed.data.password),
+        mustChangePassword: false,
+      })
+      .returning({
+        id: admins.id,
+        username: admins.username,
+        fullName: admins.fullName,
+        role: admins.role,
+        lastLoginAt: admins.lastLoginAt,
+        createdAt: admins.createdAt,
+      });
+    res.status(201).json({ staff: row, message: 'Çalışan hesabı oluşturuldu.' });
+  } catch (error) {
+    console.error('Staff create error:', error);
+    res.status(500).json({ error: 'Çalışan hesabı oluşturulamadı.' });
+  }
+});
+
+adminRouter.patch('/staff/:id/password', async (req, res) => {
+  const id = Number(req.params.id);
+  const schema = z.object({ newPassword: z.string().min(6).max(100) });
+  const parsed = schema.safeParse(req.body);
+  if (!Number.isInteger(id) || !parsed.success) {
+    res.status(400).json({ error: 'Yeni şifre en az 6 karakter olmalıdır.' });
+    return;
+  }
+  try {
+    const [row] = await db
+      .update(admins)
+      .set({ passwordHash: hashPassword(parsed.data.newPassword) })
+      .where(and(eq(admins.id, id), eq(admins.role, 'staff')))
+      .returning({ id: admins.id });
+    if (!row) {
+      res.status(404).json({ error: 'Çalışan hesabı bulunamadı.' });
+      return;
+    }
+    res.json({ message: 'Çalışan şifresi güncellendi.' });
+  } catch (error) {
+    console.error('Staff password reset error:', error);
+    res.status(500).json({ error: 'Şifre güncellenemedi.' });
+  }
+});
+
+adminRouter.delete('/staff/:id', async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) {
+    res.status(400).json({ error: 'Geçersiz çalışan ID.' });
+    return;
+  }
+  try {
+    const [row] = await db
+      .delete(admins)
+      .where(and(eq(admins.id, id), eq(admins.role, 'staff')))
+      .returning({ id: admins.id });
+    if (!row) {
+      res.status(404).json({ error: 'Çalışan hesabı bulunamadı.' });
+      return;
+    }
+    res.json({ message: 'Çalışan hesabı silindi.' });
+  } catch (error) {
+    console.error('Staff delete error:', error);
+    res.status(500).json({ error: 'Çalışan hesabı silinemedi.' });
   }
 });

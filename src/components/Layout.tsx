@@ -42,6 +42,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
+  const isPanelUser = principal?.role === 'admin' || principal?.role === 'staff';
+  const panelPath = isPanelUser ? '/admin' : '/hesabim';
+
   const isAdminRoute = path.startsWith('/admin');
   if (isAdminRoute) {
     return (
@@ -106,22 +109,16 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
             <button
               type="button"
-              onClick={() =>
-                navigate(
-                  principal
-                    ? principal.role === 'admin'
-                      ? '/admin'
-                      : '/hesabim'
-                    : '/giris',
-                )
-              }
+              onClick={() => navigate(principal ? panelPath : '/giris')}
               className="hidden h-10 items-center gap-2 rounded-xl bg-[#3B2418] px-4 text-sm font-medium text-[#F7F3EC] transition-colors hover:bg-[#795548] sm:inline-flex whitespace-nowrap shrink-0"
             >
               <User className="h-4 w-4" aria-hidden="true" />
               <span>
                 {principal
-                  ? principal.role === 'admin'
-                    ? 'Yönetim'
+                  ? isPanelUser
+                    ? principal.role === 'staff'
+                      ? 'Çalışan Paneli'
+                      : 'Yönetim'
                     : 'Hesabım'
                   : 'Giriş Yap'}
               </span>
@@ -163,14 +160,18 @@ export function Layout({ children }: { children: React.ReactNode }) {
               <button
                 type="button"
                 onClick={() => {
-                  navigate(
-                    principal ? (principal.role === 'admin' ? '/admin' : '/hesabim') : '/giris',
-                  );
+                  navigate(principal ? panelPath : '/giris');
                   setMobileMenuOpen(false);
                 }}
                 className="mt-2 rounded-xl border border-[#3B2418] px-4 py-3 text-left text-sm font-medium text-[#3B2418] hover:bg-[#EFE8DC]"
               >
-                {principal ? (principal.role === 'admin' ? 'Yönetim Paneli' : 'Hesabım') : 'Giriş Yap / Kayıt Ol'}
+                {principal
+                  ? isPanelUser
+                    ? principal.role === 'staff'
+                      ? 'Çalışan Paneli'
+                      : 'Yönetim Paneli'
+                    : 'Hesabım'
+                  : 'Giriş Yap / Kayıt Ol'}
               </button>
             </nav>
           </div>
