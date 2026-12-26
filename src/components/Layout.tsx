@@ -43,10 +43,10 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const isPanelUser = principal?.role === 'admin' || principal?.role === 'staff';
-  const panelPath = isPanelUser ? '/admin' : '/hesabim';
+  const panelPath = principal?.role === 'staff' ? '/personel' : isPanelUser ? '/admin' : '/hesabim';
 
-  const isAdminRoute = path.startsWith('/admin');
-  if (isAdminRoute) {
+  const isStandaloneRoute = path.startsWith('/admin') || path.startsWith('/personel');
+  if (isStandaloneRoute) {
     return (
       <div className="min-h-screen bg-[#F7F3EC] text-[#242424]">
         {children}
@@ -117,7 +117,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 {principal
                   ? isPanelUser
                     ? principal.role === 'staff'
-                      ? 'Çalışan Paneli'
+                      ? 'Personel Paneli'
                       : 'Yönetim'
                     : 'Hesabım'
                   : 'Giriş Yap'}
@@ -168,7 +168,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 {principal
                   ? isPanelUser
                     ? principal.role === 'staff'
-                      ? 'Çalışan Paneli'
+                      ? 'Personel Paneli'
                       : 'Yönetim Paneli'
                     : 'Hesabım'
                   : 'Giriş Yap / Kayıt Ol'}

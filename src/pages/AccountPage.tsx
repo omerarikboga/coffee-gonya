@@ -25,7 +25,7 @@ export function AccountPage() {
       return;
     }
     if (principal.role === 'staff') {
-      navigate('/admin');
+      navigate('/personel');
       return;
     }
     setFullName(principal.fullName || '');

@@ -10,10 +10,12 @@ import { CheckoutPage } from './pages/CheckoutPage';
 import { AuthPage } from './pages/AuthPage';
 import { AccountPage } from './pages/AccountPage';
 import { AdminPage } from './pages/AdminPage';
+import { StaffPage } from './pages/StaffPage';
 
 function RouterView() {
   const { path } = useApp();
 
+  if (path.startsWith('/personel')) return <StaffPage />;
   if (path.startsWith('/admin')) return <AdminPage />;
   if (path.startsWith('/menu')) return <MenuPage />;
   if (path.startsWith('/hakkimizda') || path.startsWith('/about')) return <AboutPage />;

@@ -50,13 +50,13 @@ Yerel veritabanı `.pgdata/` klasöründe saklanır (git tarafından yok sayıl�
 - **Sepet ve Online Sipariş:** Gel-Al, Paket Servis ve Masadan sipariş desteği, sunucu taraflı fiyat doğrulama, benzersiz sipariş numarası ve sipariş durumu takibi.
 - **Masa Rezervasyonu:** Saat dilimi bazlı canlı kapasite kontrolü, çakışma engelleme, rezervasyon sorgulama ve iptal.
 - **Müşteri Üyeliği:** E-posta/telefon ile kayıt ve giriş, Google ile giriş, profil düzenleme, şifre değiştirme, geçmiş siparişler ve rezervasyonlar.
-- **Yönetim Paneli (`/admin`):** İstatistikler ve 7 günlük ciro grafiği, ürün/kategori CRUD ve görsel yükleme, sipariş ve rezervasyon yönetimi, müşteri yönetimi, yorum onaylama, galeri, gelen mesajlar, QR masa kodu üretimi/indirme ve genel site ayarları.
-- **Yönetici ve Çalışan Girişi:** `/admin` ekranından hem yöneticiler hem de kafe çalışanları kendi kullanıcı adı ve şifreleriyle giriş yapar. Yönetici panelindeki **Çalışanlar** sekmesinden çalışan hesabı oluşturulabilir, şifresi sıfırlanabilir veya hesap silinebilir. Çalışanlar yalnızca **Siparişler** ve **Rezervasyonlar** sekmelerini görüntüleyebilir; diğer tüm yönetim işlemleri sunucu tarafında engellenir. Giriş oturumu sayfa yenilendiğinde korunur.
+- **Yönetici Paneli (`/admin`):** İstatistikler ve 7 günlük ciro grafiği, ürün/kategori CRUD ve görsel yükleme, sipariş ve rezervasyon yönetimi, müşteri yönetimi, yorum onaylama, galeri, gelen mesajlar, QR masa kodu üretimi/indirme ve genel site ayarları. Yalnızca yönetici hesapları bu panele giriş yapar.
+- **Personel Girişi ve Personel Paneli (`/personel`):** Kafe personeli, yönetim panelinden ayrı olan **Personel Girişi** ekranından kendi kullanıcı adı ve şifresiyle giriş yapar. Personel panelinde yalnızca **Siparişler** ve **Rezervasyonlar** bölümleri bulunur ve görüntüleme salt okunurdur. Yönetici panelindeki **Personel Girişi** sekmesinden personel hesabı oluşturulabilir, şifresi sıfırlanabilir veya hesap silinebilir. Personel oturumuyla `/admin` adresine erişilmek istendiğinde kullanıcı `/personel` adresine yönlendirilir. Giriş oturumu sayfa yenilendiğinde korunur.
 
 ## Güvenlik ve Veritabanı
 
 - Canlı uygulama **PostgreSQL** ve **Drizzle ORM** üzerinde çalışır (`database/coffee_gonya.sql` referans şema olarak eklenmiştir).
-- Şifreler `scrypt` ile özetlenir. Oturum belirteçleri tarayıcıda `localStorage` içinde saklanır (sayfa yenilendiğinde oturum korunur); çıkış yapıldığında silinir. Yönetici ve çalışan rotaları sunucu tarafında rol bazlı doğrulanır.
+- Şifreler `scrypt` ile özetlenir. Oturum belirteçleri tarayıcıda `localStorage` içinde saklanır (sayfa yenilendiğinde oturum korunur); çıkış yapıldığında silinir. Yönetici ve personel rotaları sunucu tarafında rol bazlı doğrulanır; personel yalnızca sipariş ve rezervasyon görüntüleme uçlarına erişebilir, diğer yönetim uçları `403` döner.
 - İlk kez `/admin` adresini açtığınızda `ADMIN_PASSCODE` ortam değişkeni ayarlı değilse güvenli ilk yönetici kurulum ekranı açılır.
 
 ## Ödeme ve Bildirim Notu

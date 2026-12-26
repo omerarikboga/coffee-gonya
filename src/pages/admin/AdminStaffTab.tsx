@@ -46,14 +46,14 @@ export function AdminStaffTab() {
       });
       const data = await res.json();
       if (!res.ok) {
-        setFormError(data.error || 'Çalışan hesabı oluşturulamadı.');
+        setFormError(data.error || 'Personel hesabı oluşturulamadı.');
         return;
       }
       setRows((prev) => [data.staff, ...prev]);
       setUsername('');
       setFullName('');
       setPassword('');
-      showToast(data.message || 'Çalışan hesabı oluşturuldu.');
+      showToast(data.message || 'Personel hesabı oluşturuldu.');
     } catch {
       setFormError('Bağlantı hatası.');
     } finally {
@@ -62,7 +62,7 @@ export function AdminStaffTab() {
   };
 
   const removeStaff = async (member: StaffMember) => {
-    if (!window.confirm(`"${member.fullName}" çalışan hesabı silinsin mi?`)) return;
+    if (!window.confirm(`"${member.fullName}" personel hesabı silinsin mi?`)) return;
     const res = await apiFetch(`/api/admin/staff/${member.id}`, { method: 'DELETE' });
     if (res.ok) {
       setRows((prev) => prev.filter((r) => r.id !== member.id));
@@ -70,10 +70,10 @@ export function AdminStaffTab() {
         setResetId(null);
         setResetPassword('');
       }
-      showToast('Çalışan hesabı silindi.', 'info');
+      showToast('Personel hesabı silindi.', 'info');
     } else {
       const data = await res.json().catch(() => ({}));
-      showToast(data.error || 'Çalışan hesabı silinemedi.', 'error');
+      showToast(data.error || 'Personel hesabı silinemedi.', 'error');
     }
   };
 
@@ -90,7 +90,7 @@ export function AdminStaffTab() {
     if (res.ok) {
       setResetId(null);
       setResetPassword('');
-      showToast(data.message || 'Çalışan şifresi güncellendi.');
+      showToast(data.message || 'Personel şifresi güncellendi.');
     } else {
       showToast(data.error || 'Şifre güncellenemedi.', 'error');
     }
@@ -101,11 +101,12 @@ export function AdminStaffTab() {
       <form onSubmit={addStaff} className="rounded-2xl bg-[#EFE8DC]/85 p-5">
         <div className="flex items-center gap-2">
           <UserPlus className="h-4 w-4 text-[#795548]" />
-          <h2 className="text-sm font-semibold text-[#3B2418]">Yeni Çalışan Hesabı</h2>
+          <h2 className="text-sm font-semibold text-[#3B2418]">Yeni Personel Hesabı</h2>
         </div>
         <p className="mt-1 text-xs text-[#5C5149]">
-          Çalışanlar panele kendi kullanıcı adı ve şifreleriyle giriş yapar. Çalışan hesapları yalnızca
-          Siparişler ve Rezervasyonlar sekmelerini görüntüleyebilir.
+          Personel hesapları, /personel adresindeki ayrı Personel Paneli'ne kendi kullanıcı adı ve
+          şifreleriyle giriş yapar. Personel panelinde yalnızca Siparişler ve Rezervasyonlar
+          bölümleri görüntülenir.
         </p>
 
         <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -166,7 +167,7 @@ export function AdminStaffTab() {
           disabled={submitting}
           className="mt-4 h-10 rounded-xl bg-[#3B2418] px-5 text-sm font-medium text-[#F7F3EC] hover:bg-[#795548] disabled:opacity-50"
         >
-          {submitting ? 'Oluşturuluyor...' : 'Çalışan Ekle'}
+          {submitting ? 'Oluşturuluyor...' : 'Personel Ekle'}
         </button>
       </form>
 
@@ -174,7 +175,7 @@ export function AdminStaffTab() {
         <table className="w-full text-left text-sm">
           <thead className="border-b border-[#E8DCCB] text-xs text-[#795548]">
             <tr>
-              <th className="py-2 pr-3 font-medium">Çalışan</th>
+              <th className="py-2 pr-3 font-medium">Personel</th>
               <th className="py-2 pr-3 font-medium">Kullanıcı Adı</th>
               <th className="py-2 pr-3 font-medium">Son Giriş</th>
               <th className="py-2 text-right font-medium">İşlem</th>
@@ -184,7 +185,7 @@ export function AdminStaffTab() {
             {rows.length === 0 ? (
               <tr>
                 <td colSpan={4} className="py-6 text-center text-sm text-[#5C5149]">
-                  Henüz çalışan hesabı eklenmemiş.
+                  Henüz personel hesabı eklenmemiş.
                 </td>
               </tr>
             ) : (

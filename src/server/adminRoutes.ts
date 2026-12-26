@@ -778,7 +778,7 @@ adminRouter.get('/staff', async (_req, res) => {
     res.json({ staff: rows });
   } catch (error) {
     console.error('Staff list error:', error);
-    res.status(500).json({ error: 'Çalışanlar yüklenemedi.' });
+    res.status(500).json({ error: 'Personel listesi yüklenemedi.' });
   }
 });
 
@@ -818,10 +818,10 @@ adminRouter.post('/staff', async (req, res) => {
         lastLoginAt: admins.lastLoginAt,
         createdAt: admins.createdAt,
       });
-    res.status(201).json({ staff: row, message: 'Çalışan hesabı oluşturuldu.' });
+    res.status(201).json({ staff: row, message: 'Personel hesabı oluşturuldu.' });
   } catch (error) {
     console.error('Staff create error:', error);
-    res.status(500).json({ error: 'Çalışan hesabı oluşturulamadı.' });
+    res.status(500).json({ error: 'Personel hesabı oluşturulamadı.' });
   }
 });
 
@@ -840,10 +840,10 @@ adminRouter.patch('/staff/:id/password', async (req, res) => {
       .where(and(eq(admins.id, id), eq(admins.role, 'staff')))
       .returning({ id: admins.id });
     if (!row) {
-      res.status(404).json({ error: 'Çalışan hesabı bulunamadı.' });
+      res.status(404).json({ error: 'Personel hesabı bulunamadı.' });
       return;
     }
-    res.json({ message: 'Çalışan şifresi güncellendi.' });
+    res.json({ message: 'Personel şifresi güncellendi.' });
   } catch (error) {
     console.error('Staff password reset error:', error);
     res.status(500).json({ error: 'Şifre güncellenemedi.' });
@@ -853,7 +853,7 @@ adminRouter.patch('/staff/:id/password', async (req, res) => {
 adminRouter.delete('/staff/:id', async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id)) {
-    res.status(400).json({ error: 'Geçersiz çalışan ID.' });
+    res.status(400).json({ error: 'Geçersiz personel ID.' });
     return;
   }
   try {
@@ -862,12 +862,12 @@ adminRouter.delete('/staff/:id', async (req, res) => {
       .where(and(eq(admins.id, id), eq(admins.role, 'staff')))
       .returning({ id: admins.id });
     if (!row) {
-      res.status(404).json({ error: 'Çalışan hesabı bulunamadı.' });
+      res.status(404).json({ error: 'Personel hesabı bulunamadı.' });
       return;
     }
-    res.json({ message: 'Çalışan hesabı silindi.' });
+    res.json({ message: 'Personel hesabı silindi.' });
   } catch (error) {
     console.error('Staff delete error:', error);
-    res.status(500).json({ error: 'Çalışan hesabı silinemedi.' });
+    res.status(500).json({ error: 'Personel hesabı silinemedi.' });
   }
 });
