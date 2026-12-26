@@ -2,6 +2,47 @@
 
 Coffee Gonya için geliştirilmiş modern, mobil uyumlu ve canlı veritabanına bağlı kafe web platformu.
 
+## VS Code ile Çalıştırma (Yerel Geliştirme)
+
+Harici bir PostgreSQL kurmanız gerekmez. Proje, `embedded-postgres` paketiyle yerel PostgreSQL'i otomatik başlatır, veritabanını oluşturur ve örnek verileri yükler.
+
+**Gereksinim:** Node.js 20+ (npm ile birlikte gelir).
+
+1. Proje klasörünü VS Code'da açın:
+   ```powershell
+   code C:\Users\ömer\Desktop\kafe\proje
+   ```
+   Klasörü VS Code içinden **Dosya > Klasör Aç...** ile de açabilirsiniz.
+2. Bağımlılıklar `node_modules/` içinde kuruludur. Yeni bir makinede veya bağımlılıklar silindiyse terminalde bir kez çalıştırın:
+   ```powershell
+   npm install
+   ```
+   (VS Code: `Ctrl+Shift+P` → **Tasks: Run Task** → **Bağımlılıkları Yükle (npm install)**)
+3. **F5** tuşuna basın ve **Coffee Gonya: Geliştirme Sunucusu (Yerel DB)** seçeneğini seçin.
+   Alternatif olarak VS Code terminalinde:
+   ```powershell
+   npm run dev:local
+   ```
+   (VS Code: **Terminal > Run Task...** → **Geliştirme Sunucusu (Yerel DB)**)
+4. Tarayıcıda **http://localhost:3000** adresini açın. Yönetim paneli: **http://localhost:3000/admin**
+   İlk çalıştırmada veritabanı hazırlanırken 10-20 saniye sürebilir; sonraki açılışlar hızlıdır.
+5. Sunucuyu durdurmak için terminalde `Ctrl+C` basın (VS Code hata ayıklama oturumunu durdurun).
+
+> **Not (Windows):** Node.js kurulumu kullanıcı PATH'ine eklendiyse, VS Code'u bir kez tamamen kapatıp yeniden açın. Proje yolu Türkçe karakter içeriyorsa (ör. `C:\Users\ömer\...`) yerel veritabanı için Windows kısa yolu otomatik kullanılır.
+
+### Faydalı Komutlar
+
+| Komut | Açıklama |
+| --- | --- |
+| `npm run dev:local` | Yerel PostgreSQL + geliştirme sunucusunu başlatır |
+| `npm run dev:local -- --reset` | Yerel veritabanını (`.pgdata`) silip sıfırdan kurar |
+| `npm test` | Birim testleri çalıştırır |
+| `npm run lint` | TypeScript tip kontrolü yapar |
+| `npm run build` | Üretim derlemesini `dist/` klasörüne alır |
+| `npm run db:seed` | Çalışan bir veritabanına başlangıç verilerini yükler (`SQL_*` ortam değişkenleri gerekir) |
+
+Yerel veritabanı `.pgdata/` klasöründe saklanır (git tarafından yok sayılır). Varsayılanlar: uygulama portu `3000`, PostgreSQL portu `5433`, kullanıcı `postgres`, şifre `postgres`, veritabanı `coffee_gonya_dev`. Değiştirmek için proje kökünde `.env` dosyası oluşturup `.env.example` içindeki değerleri düzenleyebilirsiniz.
+
 ## Özellikler
 
 - **Ana Sayfa:** Hero alanı, öne çıkan ürünler, hakkımızda hikâyesi, neden Coffee Gonya bölümü, müşteri yorumları ve galeri.
@@ -13,7 +54,7 @@ Coffee Gonya için geliştirilmiş modern, mobil uyumlu ve canlı veritabanına 
 
 ## Güvenlik ve Veritabanı
 
-- Canlı uygulama **Cloud SQL PostgreSQL** ve **Drizzle ORM** üzerinde çalışır (`database/coffee_gonya.sql` referans şema olarak eklenmiştir).
+- Canlı uygulama **PostgreSQL** ve **Drizzle ORM** üzerinde çalışır (`database/coffee_gonya.sql` referans şema olarak eklenmiştir).
 - Şifreler `scrypt` ile özetlenir, oturum belirteçleri bellekte tutulur ve yönetici rotaları sunucu tarafında doğrulanır.
 - İlk kez `/admin` adresini açtığınızda `ADMIN_PASSCODE` ortam değişkeni ayarlı değilse güvenli ilk yönetici kurulum ekranı açılır.
 
