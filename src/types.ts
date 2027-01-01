@@ -100,6 +100,11 @@ export interface Order {
   rewardId?: number | null;
   rewardNameSnapshot?: string;
   pointsSpent?: number;
+  campaignId?: number | null;
+  couponId?: number | null;
+  campaignCodeSnapshot?: string;
+  campaignNameSnapshot?: string;
+  campaignDiscountKurus?: number;
   status: string;
   createdAt: string;
   items?: OrderItemSnapshot[];
@@ -129,6 +134,111 @@ export interface Principal {
   role: 'customer' | 'admin' | 'staff';
   mustChangePassword?: boolean;
   points?: number;
+  birthDate?: string | null;
+}
+
+export type CampaignDiscountType = 'percentage' | 'fixed' | 'free_product' | 'second_item';
+
+export interface Campaign {
+  id: number;
+  name: string;
+  description: string;
+  code: string;
+  discountType: CampaignDiscountType;
+  discountValue: number;
+  productId: number | null;
+  productName?: string | null;
+  productIds?: number[];
+  minOrderKurus: number;
+  usageLimit: number | null;
+  usagePerUser: number | null;
+  firstOrderOnly: boolean;
+  birthdayOnly: boolean;
+  autoApply: boolean;
+  isPublic: boolean;
+  isActive: boolean;
+  validFrom: string | null;
+  validUntil: string | null;
+  daysOfWeek: string;
+  startTime: string;
+  endTime: string;
+  createdAt?: string;
+  updatedAt?: string;
+  redemptionCount?: number;
+  couponCount?: number;
+}
+
+export interface PublicCampaign {
+  id: number;
+  name: string;
+  description: string;
+  code: string;
+  discountType: CampaignDiscountType;
+  discountValue: number;
+  productId: number | null;
+  productName: string | null;
+  minOrderKurus: number;
+  firstOrderOnly: boolean;
+  birthdayOnly: boolean;
+  autoApply: boolean;
+  validFrom: string | null;
+  validUntil: string | null;
+  daysOfWeek: string;
+  startTime: string;
+  endTime: string;
+  remainingUses: number | null;
+  currentlyValid: boolean;
+}
+
+export interface CampaignCoupon {
+  id: number;
+  campaignId: number;
+  campaignName?: string | null;
+  campaignCode?: string | null;
+  userId: number;
+  customerName?: string | null;
+  customerEmail?: string | null;
+  code: string;
+  maxUses: number;
+  usedCount: number;
+  isActive: boolean;
+  expiresAt: string | null;
+  createdAt: string;
+}
+
+export interface CampaignRedemption {
+  id: number;
+  campaignId: number | null;
+  couponId: number | null;
+  userId: number | null;
+  orderId: number | null;
+  campaignNameSnapshot: string;
+  codeSnapshot: string;
+  discountKurus: number;
+  status: string;
+  createdAt: string;
+  cancelledAt: string | null;
+  customerName: string | null;
+  customerEmail: string | null;
+  orderNumber: string | null;
+  orderStatus: string | null;
+}
+
+export interface AppliedCampaignPreview {
+  id: number;
+  name: string;
+  description: string;
+  code: string;
+  discountType: CampaignDiscountType;
+  discountValue: number;
+  autoApply: boolean;
+  couponApplied: boolean;
+}
+
+export interface CampaignValidationResult {
+  campaign: AppliedCampaignPreview | null;
+  discountKurus: number;
+  autoApplied: boolean;
 }
 
 export interface Reward {

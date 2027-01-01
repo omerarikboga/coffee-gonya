@@ -158,6 +158,7 @@ authRouter.get('/me', requireAuth, async (req: AuthRequest, res) => {
         email: users.email,
         role: users.role,
         points: users.points,
+        birthDate: users.birthDate,
         createdAt: users.createdAt,
       })
       .from(users)
@@ -174,6 +175,12 @@ authRouter.get('/me', requireAuth, async (req: AuthRequest, res) => {
 const updateProfileSchema = z.object({
   fullName: z.string().trim().min(2).max(100),
   phone: z.string().trim().min(7).max(25),
+  birthDate: z
+    .string()
+    .trim()
+    .regex(/^$|^\d{4}-\d{2}-\d{2}$/, 'Doğum tarihi YYYY-AA-GG biçiminde olmalıdır.')
+    .nullable()
+    .optional(),
 });
 
 authRouter.put('/profile', requireAuth, async (req: AuthRequest, res) => {
@@ -187,10 +194,29 @@ authRouter.put('/profile', requireAuth, async (req: AuthRequest, res) => {
     return;
   }
 
+  const birthDateInput = parsed.data.birthDate;
+  const birthDate =
+    birthDateInput === undefined ? undefined : birthDateInput ? birthDateInput : null;
+  if (birthDate) {
+    const parsedBirth = new Date(`${birthDate}T00:00:00Z`);
+    if (
+      Number.isNaN(parsedBirth.getTime()) ||
+      parsedBirth.toISOString().slice(0, 10) !== birthDate ||
+      parsedBirth.getTime() > Date.now()
+    ) {
+      res.status(400).json({ error: 'Lütfen geçerli bir doğum tarihi girin.' });
+      return;
+    }
+  }
+
   try {
     const [updated] = await db
       .update(users)
-      .set({ fullName: parsed.data.fullName, phone: parsed.data.phone })
+      .set({
+        fullName: parsed.data.fullName,
+        phone: parsed.data.phone,
+        ...(birthDate !== undefined ? { birthDate } : {}),
+      })
       .where(eq(users.id, req.principal.userId))
       .returning({
         id: users.id,
@@ -199,6 +225,7 @@ authRouter.put('/profile', requireAuth, async (req: AuthRequest, res) => {
         email: users.email,
         role: users.role,
         points: users.points,
+        birthDate: users.birthDate,
       });
 
     res.json({ user: updated, message: 'Profil bilgileriniz güncellendi.' });

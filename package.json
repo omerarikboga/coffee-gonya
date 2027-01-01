@@ -11,7 +11,7 @@
     "preview": "vite preview",
     "clean": "node -e \"import('node:fs').then(fs=>{for(const p of ['dist','server.js'])fs.rmSync(p,{recursive:true,force:true})})\"",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/utils/pricing.test.ts src/utils/loyalty.test.ts",
+    "test": "tsx --test src/utils/pricing.test.ts src/utils/loyalty.test.ts src/utils/campaigns.test.ts",
     "db:seed": "tsx src/db/seed.ts"
   },
   "dependencies": {

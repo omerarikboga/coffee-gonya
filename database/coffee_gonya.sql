@@ -197,3 +197,80 @@ ALTER TABLE orders ADD COLUMN IF NOT EXISTS discount_kurus INTEGER NOT NULL DEFA
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS reward_id INTEGER REFERENCES rewards(id) ON DELETE SET NULL;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS reward_name_snapshot TEXT NOT NULL DEFAULT '';
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS points_spent INTEGER NOT NULL DEFAULT 0;
+
+-- Kampanya ve kupon sistemi (mevcut veritabanlari icin migration)
+CREATE TABLE IF NOT EXISTS campaigns (
+  id SERIAL PRIMARY KEY,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  code TEXT NOT NULL UNIQUE,
+  discount_type TEXT NOT NULL DEFAULT 'percentage',
+  discount_value INTEGER NOT NULL DEFAULT 0,
+  product_id INTEGER REFERENCES products(id) ON DELETE SET NULL,
+  min_order_kurus INTEGER NOT NULL DEFAULT 0,
+  usage_limit INTEGER,
+  usage_per_user INTEGER,
+  first_order_only BOOLEAN NOT NULL DEFAULT FALSE,
+  birthday_only BOOLEAN NOT NULL DEFAULT FALSE,
+  auto_apply BOOLEAN NOT NULL DEFAULT FALSE,
+  is_public BOOLEAN NOT NULL DEFAULT TRUE,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  valid_from TIMESTAMP,
+  valid_until TIMESTAMP,
+  days_of_week TEXT NOT NULL DEFAULT '',
+  start_time TEXT NOT NULL DEFAULT '',
+  end_time TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_campaigns_active ON campaigns(is_active, auto_apply);
+ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS is_public BOOLEAN NOT NULL DEFAULT TRUE;
+
+CREATE TABLE IF NOT EXISTS campaign_products (
+  id SERIAL PRIMARY KEY,
+  campaign_id INTEGER NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+  product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_campaign_products_unique ON campaign_products(campaign_id, product_id);
+
+CREATE TABLE IF NOT EXISTS coupons (
+  id SERIAL PRIMARY KEY,
+  campaign_id INTEGER NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  code TEXT NOT NULL UNIQUE,
+  max_uses INTEGER NOT NULL DEFAULT 1,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  expires_at TIMESTAMP,
+  created_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_coupons_user ON coupons(user_id);
+CREATE INDEX IF NOT EXISTS idx_coupons_campaign ON coupons(campaign_id);
+
+ALTER TABLE users ADD COLUMN IF NOT EXISTS birth_date TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS campaign_id INTEGER REFERENCES campaigns(id) ON DELETE SET NULL;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS coupon_id INTEGER REFERENCES coupons(id) ON DELETE SET NULL;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS campaign_code_snapshot TEXT NOT NULL DEFAULT '';
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS campaign_name_snapshot TEXT NOT NULL DEFAULT '';
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS campaign_discount_kurus INTEGER NOT NULL DEFAULT 0;
+
+CREATE TABLE IF NOT EXISTS campaign_redemptions (
+  id SERIAL PRIMARY KEY,
+  campaign_id INTEGER REFERENCES campaigns(id) ON DELETE SET NULL,
+  coupon_id INTEGER REFERENCES coupons(id) ON DELETE SET NULL,
+  user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  order_id INTEGER REFERENCES orders(id) ON DELETE SET NULL,
+  campaign_name_snapshot TEXT NOT NULL DEFAULT '',
+  code_snapshot TEXT NOT NULL DEFAULT '',
+  discount_kurus INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'active',
+  created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+  cancelled_at TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_campaign_redemptions_campaign ON campaign_redemptions(campaign_id);
+CREATE INDEX IF NOT EXISTS idx_campaign_redemptions_coupon ON campaign_redemptions(coupon_id);
+CREATE INDEX IF NOT EXISTS idx_campaign_redemptions_user ON campaign_redemptions(user_id);
+CREATE INDEX IF NOT EXISTS idx_campaign_redemptions_order ON campaign_redemptions(order_id);

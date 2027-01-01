@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { ArrowRight, Bean, CakeSlice, Coffee, HeartHandshake, Star } from 'lucide-react';
+import { ArrowRight, Bean, CakeSlice, Coffee, HeartHandshake, Sparkles, Star } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import type { GalleryItem, Product, Review } from '../types';
+import type { GalleryItem, Product, PublicCampaign, Review } from '../types';
+import { describeCampaignBenefit, formatCampaignSchedule } from '../utils/campaigns';
 import { formatTRY } from '../utils/pricing';
 import { SmartImage } from '../components/SmartImage';
 import { ProductModal } from '../components/ProductModal';
@@ -12,6 +13,7 @@ export function HomePage() {
   const [featured, setFeatured] = useState<Product[]>([]);
   const [reviews, setReviews] = useState<Review[]>([]);
   const [gallery, setGallery] = useState<GalleryItem[]>([]);
+  const [activeCampaigns, setActiveCampaigns] = useState<PublicCampaign[]>([]);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -25,6 +27,7 @@ export function HomePage() {
         setFeatured(data.featuredProducts ?? []);
         setReviews(data.reviews ?? []);
         setGallery(data.gallery ?? []);
+        setActiveCampaigns(data.activeCampaigns ?? []);
       })
       .catch((err) => console.error('Home load error:', err))
       .finally(() => {
@@ -166,6 +169,72 @@ export function HomePage() {
           </div>
         )}
       </section>
+
+      {/* Active Campaigns */}
+      {activeCampaigns.length > 0 && (
+        <section className="mx-auto max-w-7xl px-4 pb-20 sm:px-6 lg:px-8">
+          <div className="flex flex-col items-start justify-between gap-4 border-b border-[#E8DCCB] pb-6 sm:flex-row sm:items-end">
+            <div>
+              <p className="text-xs font-medium tracking-wider text-[#795548]">Fırsatlar</p>
+              <h2 className="mt-1 font-display text-3xl font-semibold text-[#3B2418] sm:text-4xl">
+                Aktif Kampanyalar
+              </h2>
+            </div>
+            <p className="text-sm text-[#5C5149]">
+              Kampanya kodu veya kupon kodunuzu sipariş sırasında ödeme ekranında girebilirsiniz.
+            </p>
+          </div>
+
+          <div className="mt-10 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
+            {activeCampaigns.slice(0, 6).map((campaign) => {
+              const schedule = formatCampaignSchedule(campaign);
+              return (
+                <article
+                  key={campaign.id}
+                  className="flex flex-col rounded-2xl border border-[#E8DCCB] bg-[#EFE8DC]/70 p-6 shadow-sm"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-[#3B2418] px-3 py-1 text-xs font-semibold text-[#F7F3EC]">
+                      <Sparkles className="h-3.5 w-3.5 text-[#C89B5C]" aria-hidden="true" />
+                      {describeCampaignBenefit(campaign)}
+                    </span>
+                    {campaign.autoApply && (
+                      <span className="rounded-full bg-[#C89B5C]/25 px-2.5 py-1 text-[11px] font-medium text-[#3B2418]">
+                        {campaign.currentlyValid ? 'Şu an otomatik uygulanıyor' : 'Otomatik uygulanır'}
+                      </span>
+                    )}
+                  </div>
+                  <h3 className="mt-4 font-display text-2xl font-semibold text-[#3B2418]">
+                    {campaign.name}
+                  </h3>
+                  {campaign.description && (
+                    <p className="mt-2 flex-1 text-sm leading-relaxed text-[#5C5149]">
+                      {campaign.description}
+                    </p>
+                  )}
+                  {schedule && <p className="mt-3 text-xs text-[#795548]">{schedule}</p>}
+                  <div className="mt-5 flex items-center justify-between gap-3 border-t border-[#E8DCCB] pt-4">
+                    <span className="text-xs text-[#795548]">
+                      Kod:{' '}
+                      <strong className="font-mono text-sm tracking-wide text-[#3B2418]">
+                        {campaign.code}
+                      </strong>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => navigate('/menu')}
+                      className="inline-flex items-center gap-1 text-sm font-medium text-[#3B2418] hover:text-[#795548]"
+                    >
+                      Menüye Git
+                      <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* About Story Split */}
       <section className="bg-[#EFE8DC]/70 py-20">

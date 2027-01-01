@@ -1,10 +1,12 @@
 import * as dotenv from 'dotenv';
 dotenv.config();
 
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import { db } from './index.ts';
 import {
   cafeTables,
+  campaignProducts,
+  campaigns,
   categories,
   gallery,
   productExtras,
@@ -370,6 +372,114 @@ export async function runSeed() {
       });
     }
     await db.insert(rewards).values(defaultRewards);
+  }
+
+  // 3c. Örnek kampanyalar (yalnızca tablo boşsa)
+  const existingCampaigns = await db.select({ id: campaigns.id }).from(campaigns).limit(1);
+  if (existingCampaigns.length === 0) {
+    const findProductIds = async (slugs: string[]) => {
+      const rows = await db.select({ id: products.id }).from(products).where(inArray(products.slug, slugs));
+      return rows.map((row) => row.id);
+    };
+    const hotCoffeeIds = await findProductIds(['espresso', 'americano', 'latte', 'cappuccino', 'mocha']);
+    const dessertIds = await findProductIds(['san-sebastian', 'cheesecake', 'brownie']);
+    const latteId = (await findProductIds(['latte']))[0] ?? null;
+
+    const campaignSeeds: Array<{ values: typeof campaigns.$inferInsert; productIds?: number[] }> = [
+      {
+        values: {
+          name: 'İlk Siparişe %15 İndirim',
+          description: 'Coffee Gonya’daki ilk online siparişinizde tüm ürünlerde %15 indirim.',
+          code: 'ILK15',
+          discountType: 'percentage',
+          discountValue: 15,
+          firstOrderOnly: true,
+          usagePerUser: 1,
+          isActive: true,
+          isPublic: true,
+        },
+      },
+      {
+        values: {
+          name: '300 TL Üzeri 50 TL İndirim',
+          description: '300 TL ve üzeri siparişlerde geçerli 50 TL indirim.',
+          code: 'GONYA50',
+          discountType: 'fixed',
+          discountValue: 5000,
+          minOrderKurus: 30000,
+          isActive: true,
+          isPublic: true,
+        },
+      },
+      {
+        values: {
+          name: 'İkinci Kahvede %50 İndirim',
+          description: 'Sıcak kahvelerde ikinci ürüne %50 indirim.',
+          code: 'KAHVE50',
+          discountType: 'second_item',
+          discountValue: 50,
+          isActive: true,
+          isPublic: true,
+        },
+        productIds: hotCoffeeIds,
+      },
+      {
+        values: {
+          name: 'Hafta İçi Tatlılarda %20 İndirim',
+          description: 'Hafta içi her gün tatlılarda %20 indirim.',
+          code: 'TATLI20',
+          discountType: 'percentage',
+          discountValue: 20,
+          daysOfWeek: '1,2,3,4,5',
+          isActive: true,
+          isPublic: true,
+        },
+        productIds: dessertIds,
+      },
+      {
+        values: {
+          name: 'Happy Hour %25 İndirim',
+          description: 'Hafta içi 14:00 - 17:00 arasında tüm siparişlerde otomatik %25 indirim.',
+          code: 'HAPPY25',
+          discountType: 'percentage',
+          discountValue: 25,
+          daysOfWeek: '1,2,3,4,5',
+          startTime: '14:00',
+          endTime: '17:00',
+          autoApply: true,
+          isActive: true,
+          isPublic: true,
+        },
+      },
+      {
+        values: {
+          name: 'Doğum Gününe Özel Ücretsiz Latte',
+          description: 'Doğum gününüzde size özel ücretsiz latte kuponu.',
+          code: 'DOGUMGUNU',
+          discountType: 'free_product',
+          discountValue: 0,
+          productId: latteId,
+          birthdayOnly: true,
+          isActive: true,
+          isPublic: false,
+        },
+      },
+    ];
+
+    for (const seed of campaignSeeds) {
+      if (seed.values.discountType === 'free_product' && !seed.values.productId) continue;
+      const [row] = await db
+        .insert(campaigns)
+        .values(seed.values)
+        .onConflictDoNothing({ target: campaigns.code })
+        .returning({ id: campaigns.id });
+      if (row && seed.productIds && seed.productIds.length > 0) {
+        await db
+          .insert(campaignProducts)
+          .values(seed.productIds.map((productId) => ({ campaignId: row.id, productId })))
+          .onConflictDoNothing();
+      }
+    }
   }
 
   // 4. Cafe Tables (1 to 10) for QR digital menu

@@ -11,6 +11,7 @@ import {
   Settings,
   ShoppingBag,
   Star,
+  Tag,
   UserCog,
   Users,
 } from 'lucide-react';
@@ -21,6 +22,7 @@ import { AdminDashboardTab } from './admin/AdminDashboardTab';
 import { AdminMenuTab } from './admin/AdminMenuTab';
 import { AdminOrdersTab, AdminReservationsTab } from './admin/AdminOperationsTab';
 import { AdminLoyaltyTab } from './admin/AdminLoyaltyTab';
+import { AdminCouponsTab } from './admin/AdminCouponsTab';
 import { AdminStaffTab } from './admin/AdminStaffTab';
 import {
   AdminCustomersTab,
@@ -38,6 +40,7 @@ type AdminTab =
   | 'reservations'
   | 'customers'
   | 'loyalty'
+  | 'campaigns'
   | 'staff'
   | 'reviews'
   | 'gallery'
@@ -52,6 +55,7 @@ const SIDEBAR_ITEMS: Array<{ key: AdminTab; label: string; icon: typeof LayoutDa
   { key: 'menu', label: 'Ürün & Kategori', icon: Coffee },
   { key: 'customers', label: 'Müşteriler', icon: Users },
   { key: 'loyalty', label: 'Sadakat & Puan', icon: Gift },
+  { key: 'campaigns', label: 'Kampanya & Kupon', icon: Tag },
   { key: 'staff', label: 'Personel Girişi', icon: UserCog },
   { key: 'reviews', label: 'Yorumlar', icon: Star },
   { key: 'gallery', label: 'Galeri', icon: ImageIcon },
@@ -359,6 +363,7 @@ export function AdminPage() {
         {activeTab === 'reservations' && <AdminReservationsTab />}
         {activeTab === 'customers' && <AdminCustomersTab />}
         {activeTab === 'loyalty' && <AdminLoyaltyTab />}
+        {activeTab === 'campaigns' && <AdminCouponsTab />}
         {activeTab === 'staff' && <AdminStaffTab />}
         {activeTab === 'reviews' && <AdminReviewsTab />}
         {activeTab === 'gallery' && <AdminGalleryTab />}

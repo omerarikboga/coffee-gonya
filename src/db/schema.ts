@@ -23,6 +23,7 @@ export const users = pgTable(
     role: text('role').notNull().default('customer'), // 'customer' | 'admin'
     status: text('status').notNull().default('active'), // 'active' | 'blocked'
     points: integer('points').notNull().default(0), // sadakat puan bakiyesi
+    birthDate: text('birth_date'), // YYYY-MM-DD (doğum günü kampanyaları için)
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
   (table) => [index('idx_users_email').on(table.email), index('idx_users_phone').on(table.phone)],
@@ -105,6 +106,74 @@ export const rewards = pgTable(
   (table) => [index('idx_rewards_active').on(table.isActive, table.sortOrder)],
 );
 
+// Kampanyalar: kod ile veya otomatik uygulanan indirimler
+export const campaigns = pgTable(
+  'campaigns',
+  {
+    id: serial('id').primaryKey(),
+    name: text('name').notNull(),
+    description: text('description').notNull().default(''),
+    code: text('code').notNull().unique(),
+    discountType: text('discount_type').notNull().default('percentage'), // 'percentage' | 'fixed' | 'free_product' | 'second_item'
+    discountValue: integer('discount_value').notNull().default(0), // yüzde (1-100) veya sabit tutar (kuruş)
+    productId: integer('product_id').references(() => products.id, { onDelete: 'set null' }), // free_product için ücretsiz ürün
+    minOrderKurus: integer('min_order_kurus').notNull().default(0),
+    usageLimit: integer('usage_limit'), // toplam kullanım limiti (null = sınırsız)
+    usagePerUser: integer('usage_per_user'), // müşteri başına kullanım limiti (null = sınırsız)
+    firstOrderOnly: boolean('first_order_only').notNull().default(false),
+    birthdayOnly: boolean('birthday_only').notNull().default(false),
+    autoApply: boolean('auto_apply').notNull().default(false), // kod girmeden otomatik uygula
+    isPublic: boolean('is_public').notNull().default(true), // herkese açık kod + ana sayfada gösterim
+    isActive: boolean('is_active').notNull().default(true),
+    validFrom: timestamp('valid_from'),
+    validUntil: timestamp('valid_until'),
+    daysOfWeek: text('days_of_week').notNull().default(''), // '1,2,3' (0=Pazar) boş = her gün
+    startTime: text('start_time').notNull().default(''), // 'HH:MM' boş = gün boyu
+    endTime: text('end_time').notNull().default(''),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [index('idx_campaigns_active').on(table.isActive, table.autoApply)],
+);
+
+// Kampanyanın kapsadığı ürünler (boşsa tüm ürünler)
+export const campaignProducts = pgTable(
+  'campaign_products',
+  {
+    id: serial('id').primaryKey(),
+    campaignId: integer('campaign_id')
+      .notNull()
+      .references(() => campaigns.id, { onDelete: 'cascade' }),
+    productId: integer('product_id')
+      .notNull()
+      .references(() => products.id, { onDelete: 'cascade' }),
+  },
+  (table) => [uniqueIndex('idx_campaign_products_unique').on(table.campaignId, table.productId)],
+);
+
+// Kişiye özel kuponlar (bir kampanyaya ve müşteriye bağlı benzersiz kod)
+export const coupons = pgTable(
+  'coupons',
+  {
+    id: serial('id').primaryKey(),
+    campaignId: integer('campaign_id')
+      .notNull()
+      .references(() => campaigns.id, { onDelete: 'cascade' }),
+    userId: integer('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    code: text('code').notNull().unique(),
+    maxUses: integer('max_uses').notNull().default(1),
+    isActive: boolean('is_active').notNull().default(true),
+    expiresAt: timestamp('expires_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('idx_coupons_user').on(table.userId),
+    index('idx_coupons_campaign').on(table.campaignId),
+  ],
+);
+
 export const orders = pgTable(
   'orders',
   {
@@ -126,6 +195,11 @@ export const orders = pgTable(
     rewardId: integer('reward_id').references(() => rewards.id, { onDelete: 'set null' }),
     rewardNameSnapshot: text('reward_name_snapshot').notNull().default(''),
     pointsSpent: integer('points_spent').notNull().default(0), // bu siparişte kullanılan ödül puanı
+    campaignId: integer('campaign_id').references(() => campaigns.id, { onDelete: 'set null' }),
+    couponId: integer('coupon_id').references(() => coupons.id, { onDelete: 'set null' }),
+    campaignCodeSnapshot: text('campaign_code_snapshot').notNull().default(''),
+    campaignNameSnapshot: text('campaign_name_snapshot').notNull().default(''),
+    campaignDiscountKurus: integer('campaign_discount_kurus').notNull().default(0),
     status: text('status').notNull().default('new'), // 'new' | 'confirmed' | 'preparing' | 'ready' | 'on_the_way' | 'delivered' | 'cancelled'
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
@@ -255,6 +329,30 @@ export const loyaltyTransactions = pgTable(
     uniqueIndex('idx_loyalty_tx_order_type_unique')
       .on(table.orderId, table.type)
       .where(sql`${table.orderId} IS NOT NULL AND ${table.type} IN ('earn', 'redeem', 'refund', 'revoke')`),
+  ],
+);
+
+// Kampanya / kupon kullanım geçmişi (sipariş iptalinde kayıt 'cancelled' olur)
+export const campaignRedemptions = pgTable(
+  'campaign_redemptions',
+  {
+    id: serial('id').primaryKey(),
+    campaignId: integer('campaign_id').references(() => campaigns.id, { onDelete: 'set null' }),
+    couponId: integer('coupon_id').references(() => coupons.id, { onDelete: 'set null' }),
+    userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
+    orderId: integer('order_id').references(() => orders.id, { onDelete: 'set null' }),
+    campaignNameSnapshot: text('campaign_name_snapshot').notNull().default(''),
+    codeSnapshot: text('code_snapshot').notNull().default(''),
+    discountKurus: integer('discount_kurus').notNull().default(0),
+    status: text('status').notNull().default('active'), // 'active' | 'cancelled'
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    cancelledAt: timestamp('cancelled_at'),
+  },
+  (table) => [
+    index('idx_campaign_redemptions_campaign').on(table.campaignId),
+    index('idx_campaign_redemptions_coupon').on(table.couponId),
+    index('idx_campaign_redemptions_user').on(table.userId),
+    index('idx_campaign_redemptions_order').on(table.orderId),
   ],
 );
 

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { db } from '../db/index.ts';
 import {
   cafeTables,
+  campaignRedemptions,
   categories,
   contactMessages,
   gallery,
@@ -20,13 +21,22 @@ import {
 } from '../db/schema.ts';
 import { generateCode } from '../lib/security.ts';
 import { optionalAuth, type AuthRequest } from '../middleware/auth.ts';
+import { normalizeCampaignCode } from '../utils/campaigns.ts';
 import { calculateRewardDiscount } from '../utils/loyalty.ts';
 import {
-  calculateLineTotalKurus,
   calculateOrderTotals,
   checkReservationAvailability,
 } from '../utils/pricing.ts';
+import {
+  CampaignRuleError,
+  evaluateAutoApplyCampaign,
+  evaluateCampaignCode,
+  listPublicActiveCampaigns,
+  type AppliedCampaign,
+  type CampaignEvaluationContext,
+} from './campaignService.ts';
 import { LoyaltyRuleError } from './loyaltyService.ts';
+import { resolveOrderItems } from './orderPricing.ts';
 
 export const publicRouter = Router();
 
@@ -49,7 +59,7 @@ publicRouter.get('/settings', async (_req, res) => {
 
 publicRouter.get('/home', async (_req, res) => {
   try {
-    const [settingsMap, featuredProducts, approvedReviews, galleryItems, allCategories] = await Promise.all([
+    const [settingsMap, featuredProducts, approvedReviews, galleryItems, allCategories, activeCampaigns] = await Promise.all([
       getSettingsMap(),
       db
         .select({
@@ -78,6 +88,7 @@ publicRouter.get('/home', async (_req, res) => {
         .limit(6),
       db.select().from(gallery).orderBy(asc(gallery.sortOrder), desc(gallery.createdAt)).limit(8),
       db.select().from(categories).orderBy(asc(categories.sortOrder), asc(categories.id)),
+      listPublicActiveCampaigns(),
     ]);
 
     res.json({
@@ -86,6 +97,7 @@ publicRouter.get('/home', async (_req, res) => {
       reviews: approvedReviews,
       gallery: galleryItems,
       categories: allCategories,
+      activeCampaigns,
     });
   } catch (error) {
     console.error('Home payload error:', error);
@@ -300,6 +312,7 @@ const orderSchema = z.object({
   address: z.string().trim().max(300).optional().default(''),
   note: z.string().trim().max(400).optional().default(''),
   rewardId: z.number().int().positive().nullable().optional(),
+  couponCode: z.string().trim().max(40).optional().default(''),
   items: z
     .array(
       z.object({
@@ -310,6 +323,86 @@ const orderSchema = z.object({
     )
     .min(1)
     .max(50),
+});
+
+const orderItemInputSchema = z.array(
+  z.object({
+    productId: z.number().int().positive(),
+    quantity: z.number().int().min(1).max(30),
+    extraIds: z.array(z.number().int().positive()).max(10).default([]),
+  }),
+);
+
+const validateCampaignSchema = z.object({
+  code: z.string().trim().max(40).optional().default(''),
+  rewardDiscountKurus: z.number().int().min(0).max(100000000).optional().default(0),
+  items: orderItemInputSchema.min(1).max(50),
+});
+
+function publicAppliedCampaign(applied: AppliedCampaign) {
+  const c = applied.campaign;
+  return {
+    id: c.id,
+    name: c.name,
+    description: c.description,
+    code: applied.code,
+    discountType: c.discountType,
+    discountValue: c.discountValue,
+    autoApply: c.autoApply,
+    couponApplied: Boolean(applied.coupon),
+  };
+}
+
+// Ödeme ekranında kupon/kampanya kodunu sipariş oluşturmadan önce doğrular.
+// Kod boş gönderilirse otomatik uygulanan kampanya önizlemesi döner.
+publicRouter.post('/campaigns/validate', optionalAuth, async (req: AuthRequest, res) => {
+  const parsed = validateCampaignSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Kupon kontrolü için sepet bilgileri geçersiz.' });
+    return;
+  }
+  try {
+    const resolved = await resolveOrderItems(parsed.data.items);
+    if ('error' in resolved) {
+      res.status(400).json({ error: resolved.error });
+      return;
+    }
+    const subtotalKurus = resolved.items.reduce((sum, item) => sum + item.lineTotalKurus, 0);
+    const memberUserId =
+      req.principal?.kind === 'user' && req.principal.userId ? req.principal.userId : null;
+    const cappedReward = Math.min(Math.max(0, parsed.data.rewardDiscountKurus), subtotalKurus);
+    const ctx: CampaignEvaluationContext = {
+      memberUserId,
+      items: resolved.items.map((item) => ({
+        productId: item.productId,
+        unitPriceKurus: item.unitPriceKurus,
+        extrasTotalKurus: item.extrasTotalKurus,
+        quantity: item.quantity,
+      })),
+      subtotalKurus,
+      maxDiscountKurus: Math.max(0, subtotalKurus - cappedReward),
+    };
+
+    const code = normalizeCampaignCode(parsed.data.code);
+    if (!code) {
+      const auto = await evaluateAutoApplyCampaign(ctx);
+      if (!auto) {
+        res.json({ campaign: null, discountKurus: 0, autoApplied: false });
+        return;
+      }
+      res.json({ campaign: publicAppliedCampaign(auto), discountKurus: auto.discountKurus, autoApplied: true });
+      return;
+    }
+    const applied = await evaluateCampaignCode(code, ctx);
+    res.json({ campaign: publicAppliedCampaign(applied), discountKurus: applied.discountKurus, autoApplied: false });
+  } catch (error) {
+    if (error instanceof CampaignRuleError) {
+      res.status(400).json({ error: error.message });
+      return;
+    }
+    console.error('Campaign validate error:', error);
+    res.status(500).json({ error: 'Kupon kontrol edilemedi. Lütfen tekrar deneyin.' });
+  }
 });
 
 publicRouter.post('/orders', optionalAuth, async (req: AuthRequest, res) => {
@@ -336,54 +429,12 @@ publicRouter.post('/orders', optionalAuth, async (req: AuthRequest, res) => {
     const minOrderConfig = Number(settingsMap['minimum_order_kurus'] ?? '18000');
 
     // Look up real prices from database (never trust client prices!)
-    const resolvedItems: Array<{
-      productId: number;
-      productNameSnapshot: string;
-      unitPriceKurus: number;
-      extrasSnapshot: Array<{ id: number; name: string; priceKurus: number }>;
-      extrasTotalKurus: number;
-      quantity: number;
-      lineTotalKurus: number;
-    }> = [];
-
-    for (const item of data.items) {
-      const [prod] = await db
-        .select()
-        .from(products)
-        .where(eq(products.id, item.productId))
-        .limit(1);
-      if (!prod) {
-        res.status(400).json({ error: 'Sepetteki bir ürün artık mevcut değil.' });
-        return;
-      }
-      if (!prod.inStock) {
-        res.status(400).json({ error: `${prod.name} şu anda stokta yok.` });
-        return;
-      }
-
-      const prodExtras = await db
-        .select()
-        .from(productExtras)
-        .where(and(eq(productExtras.productId, prod.id), eq(productExtras.isAvailable, true)));
-
-      const chosenExtras = item.extraIds
-        .map((id) => prodExtras.find((e) => e.id === id))
-        .filter((e): e is (typeof prodExtras)[number] => Boolean(e))
-        .map((e) => ({ id: e.id, name: e.name, priceKurus: e.priceKurus }));
-
-      const extrasTotalKurus = chosenExtras.reduce((s, e) => s + e.priceKurus, 0);
-      const lineTotalKurus = calculateLineTotalKurus(prod.priceKurus, extrasTotalKurus, item.quantity);
-
-      resolvedItems.push({
-        productId: prod.id,
-        productNameSnapshot: prod.name,
-        unitPriceKurus: prod.priceKurus,
-        extrasSnapshot: chosenExtras,
-        extrasTotalKurus,
-        quantity: item.quantity,
-        lineTotalKurus,
-      });
+    const resolved = await resolveOrderItems(data.items);
+    if ('error' in resolved) {
+      res.status(400).json({ error: resolved.error });
+      return;
     }
+    const resolvedItems = resolved.items;
 
     const totals = calculateOrderTotals(
       resolvedItems.map((i) => ({
@@ -441,6 +492,23 @@ publicRouter.post('/orders', optionalAuth, async (req: AuthRequest, res) => {
       discountKurus = computedDiscount;
     }
 
+    // Kampanya / kupon değerlendirmesi (açık kod yoksa otomatik kampanyalar denenir)
+    const campaignCtx: CampaignEvaluationContext = {
+      memberUserId,
+      items: resolvedItems.map((item) => ({
+        productId: item.productId,
+        unitPriceKurus: item.unitPriceKurus,
+        extrasTotalKurus: item.extrasTotalKurus,
+        quantity: item.quantity,
+      })),
+      subtotalKurus: totals.subtotalKurus,
+      maxDiscountKurus: Math.max(0, totals.subtotalKurus - discountKurus),
+    };
+    const requestedCode = normalizeCampaignCode(data.couponCode);
+    const appliedCampaign: AppliedCampaign | null = requestedCode
+      ? await evaluateCampaignCode(requestedCode, campaignCtx)
+      : await evaluateAutoApplyCampaign(campaignCtx);
+
     const orderNumber = generateCode('CG');
     const paymentMethod = data.orderType === 'delivery' ? 'cash_on_delivery' : 'pay_at_cafe';
 
@@ -456,6 +524,64 @@ publicRouter.post('/orders', optionalAuth, async (req: AuthRequest, res) => {
           throw new LoyaltyRuleError('Yetersiz puan. Lütfen puan bakiyenizi kontrol edin.');
         }
       }
+
+      // Kullanım limitleri işlem içinde yeniden kontrol edilir (eşzamanlı siparişlerde aşım engellenir)
+      let effectiveCampaign = appliedCampaign;
+      if (effectiveCampaign) {
+        const c = effectiveCampaign.campaign;
+        let limitExceeded = false;
+        if (c.usageLimit != null) {
+          const [row] = await tx
+            .select({ value: sql<number>`count(*)::int`.mapWith(Number) })
+            .from(campaignRedemptions)
+            .where(
+              and(
+                eq(campaignRedemptions.status, 'active'),
+                eq(campaignRedemptions.campaignId, c.id),
+              ),
+            );
+          if ((row?.value ?? 0) >= c.usageLimit) limitExceeded = true;
+        }
+        if (!limitExceeded && c.usagePerUser != null) {
+          if (!memberUserId) {
+            limitExceeded = true;
+          } else {
+            const [row] = await tx
+              .select({ value: sql<number>`count(*)::int`.mapWith(Number) })
+              .from(campaignRedemptions)
+              .where(
+                and(
+                  eq(campaignRedemptions.status, 'active'),
+                  eq(campaignRedemptions.campaignId, c.id),
+                  eq(campaignRedemptions.userId, memberUserId),
+                ),
+              );
+            if ((row?.value ?? 0) >= c.usagePerUser) limitExceeded = true;
+          }
+        }
+        if (!limitExceeded && effectiveCampaign.coupon) {
+          const [row] = await tx
+            .select({ value: sql<number>`count(*)::int`.mapWith(Number) })
+            .from(campaignRedemptions)
+            .where(
+              and(
+                eq(campaignRedemptions.status, 'active'),
+                eq(campaignRedemptions.couponId, effectiveCampaign.coupon.id),
+              ),
+            );
+          if ((row?.value ?? 0) >= effectiveCampaign.coupon.maxUses) limitExceeded = true;
+        }
+        if (limitExceeded) {
+          if (effectiveCampaign.autoApplied) {
+            effectiveCampaign = null;
+          } else {
+            throw new CampaignRuleError(
+              'Kampanya veya kupon kullanım limiti dolmuştur. Lütfen tekrar deneyin.',
+            );
+          }
+        }
+      }
+      const campaignDiscount = effectiveCampaign?.discountKurus ?? 0;
 
       const [inserted] = await tx
         .insert(orders)
@@ -473,10 +599,15 @@ publicRouter.post('/orders', optionalAuth, async (req: AuthRequest, res) => {
           subtotalKurus: totals.subtotalKurus,
           deliveryFeeKurus: totals.deliveryFeeKurus,
           discountKurus,
-          totalKurus: totals.totalKurus - discountKurus,
+          totalKurus: totals.totalKurus - discountKurus - campaignDiscount,
           rewardId: appliedReward?.id ?? null,
           rewardNameSnapshot: appliedReward?.name ?? '',
           pointsSpent: appliedReward?.pointsCost ?? 0,
+          campaignId: effectiveCampaign?.campaign.id ?? null,
+          couponId: effectiveCampaign?.coupon?.id ?? null,
+          campaignCodeSnapshot: effectiveCampaign?.code ?? '',
+          campaignNameSnapshot: effectiveCampaign?.campaign.name ?? '',
+          campaignDiscountKurus: campaignDiscount,
           status: 'new',
         })
         .returning();
@@ -505,6 +636,19 @@ publicRouter.post('/orders', optionalAuth, async (req: AuthRequest, res) => {
         });
       }
 
+      if (effectiveCampaign && inserted) {
+        await tx.insert(campaignRedemptions).values({
+          campaignId: effectiveCampaign.campaign.id,
+          couponId: effectiveCampaign.coupon?.id ?? null,
+          userId: memberUserId,
+          orderId: inserted.id,
+          campaignNameSnapshot: effectiveCampaign.campaign.name,
+          codeSnapshot: effectiveCampaign.code,
+          discountKurus: campaignDiscount,
+          status: 'active',
+        });
+      }
+
       return inserted;
     });
 
@@ -515,7 +659,7 @@ publicRouter.post('/orders', optionalAuth, async (req: AuthRequest, res) => {
       },
     });
   } catch (error) {
-    if (error instanceof LoyaltyRuleError) {
+    if (error instanceof LoyaltyRuleError || error instanceof CampaignRuleError) {
       res.status(400).json({ error: error.message });
       return;
     }
@@ -561,6 +705,11 @@ publicRouter.get('/orders/track', async (req, res) => {
         tableNumber: order.tableNumber,
         subtotalKurus: order.subtotalKurus,
         deliveryFeeKurus: order.deliveryFeeKurus,
+        discountKurus: order.discountKurus,
+        rewardNameSnapshot: order.rewardNameSnapshot,
+        campaignDiscountKurus: order.campaignDiscountKurus,
+        campaignNameSnapshot: order.campaignNameSnapshot,
+        campaignCodeSnapshot: order.campaignCodeSnapshot,
         totalKurus: order.totalKurus,
         createdAt: order.createdAt,
         items,

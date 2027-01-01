@@ -23,6 +23,7 @@ export function AccountPage() {
   const [loyaltyLoading, setLoyaltyLoading] = useState(true);
   const [fullName, setFullName] = useState(principal?.fullName || '');
   const [phone, setPhone] = useState(principal?.phone || '');
+  const [birthDate, setBirthDate] = useState(principal?.birthDate || '');
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
 
@@ -37,6 +38,7 @@ export function AccountPage() {
     }
     setFullName(principal.fullName || '');
     setPhone(principal.phone || '');
+    setBirthDate(principal.birthDate || '');
 
     apiFetch('/api/auth/my-orders')
       .then((res) => (res.ok ? res.json() : { orders: [] }))
@@ -74,7 +76,7 @@ export function AccountPage() {
     e.preventDefault();
     const res = await apiFetch('/api/auth/profile', {
       method: 'PUT',
-      body: JSON.stringify({ fullName, phone }),
+      body: JSON.stringify({ fullName, phone, birthDate: birthDate || null }),
     });
     const data = await res.json();
     if (!res.ok) {
@@ -428,6 +430,22 @@ export function AccountPage() {
                 onChange={(e) => setPhone(e.target.value)}
                 className="mt-1.5 h-11 w-full rounded-xl border border-[#E8DCCB] bg-white/85 px-3.5 text-sm"
               />
+            </div>
+            <div>
+              <label htmlFor="prof-birth" className="block text-sm font-medium text-[#3B2418]">
+                Doğum Tarihi (isteğe bağlı)
+              </label>
+              <input
+                id="prof-birth"
+                type="date"
+                max={new Date().toISOString().slice(0, 10)}
+                value={birthDate}
+                onChange={(e) => setBirthDate(e.target.value)}
+                className="mt-1.5 h-11 w-full rounded-xl border border-[#E8DCCB] bg-white/85 px-3.5 text-sm"
+              />
+              <p className="mt-1 text-xs text-[#795548]">
+                Doğum gününüzde size özel kampanya ve kuponlardan yararlanmak için ekleyin.
+              </p>
             </div>
             <button
               type="submit"

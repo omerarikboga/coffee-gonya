@@ -1,7 +1,12 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, Gift, Search, ShoppingBag } from 'lucide-react';
+import { CheckCircle2, Gift, Search, ShoppingBag, Tag } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import type { CustomerLoyalty, CustomerReward, Order } from '../types';
+import type {
+  CampaignValidationResult,
+  CustomerLoyalty,
+  CustomerReward,
+  Order,
+} from '../types';
 import {
   calculateEarnedPoints,
   calculateRewardDiscount,
@@ -42,6 +47,14 @@ export function CheckoutPage() {
   // Sadakat / puan durumu
   const [loyalty, setLoyalty] = useState<CustomerLoyalty | null>(null);
   const [selectedRewardId, setSelectedRewardId] = useState<number | null>(null);
+
+  // Kampanya / kupon durumu
+  const [couponInput, setCouponInput] = useState('');
+  const [couponCheck, setCouponCheck] = useState<{
+    key: string;
+    result: CampaignValidationResult | null;
+    error: string | null;
+  } | null>(null);
 
   // Tracking state
   const [trackCode, setTrackCode] = useState('');
@@ -113,11 +126,80 @@ export function CheckoutPage() {
   const discountKurus = activeReward
     ? calculateRewardDiscount(activeReward, cartRewardItems, totals.subtotalKurus)
     : 0;
-  const finalTotalKurus = totals.totalKurus - discountKurus;
+
+  const normalizedCouponInput = couponInput.trim().toUpperCase();
+  const cartSignature = cart
+    .map((item) => `${item.key}:${item.quantity}`)
+    .join('|');
+  const couponCheckKey = `${normalizedCouponInput}|${cartSignature}|${discountKurus}`;
+  const couponCheckMatches = couponCheck?.key === couponCheckKey;
+  const activeCampaignPreview = couponCheckMatches ? couponCheck?.result ?? null : null;
+  const couponError = couponCheckMatches ? couponCheck?.error ?? null : null;
+  const couponChecking = cart.length > 0 && !couponCheckMatches;
+  const campaignDiscountKurus =
+    !couponError && activeCampaignPreview ? activeCampaignPreview.discountKurus : 0;
+
+  const finalTotalKurus = Math.max(
+    0,
+    totals.totalKurus - discountKurus - campaignDiscountKurus,
+  );
   const estimatedEarnedPoints =
     loyalty && loyalty.loyaltyEnabled && memberId
-      ? calculateEarnedPoints(Math.max(0, totals.subtotalKurus - discountKurus), loyalty.earnRate)
+      ? calculateEarnedPoints(
+          Math.max(0, totals.subtotalKurus - discountKurus - campaignDiscountKurus),
+          loyalty.earnRate,
+        )
       : 0;
+
+  // Sepet, seçili ödül veya kupon kodu değiştikçe kampanya/kupon önizlemesini doğrula.
+  // Kod boşsa sunucu otomatik uygulanan kampanyaları değerlendirir.
+  useEffect(() => {
+    if (cart.length === 0) {
+      setCouponCheck(null);
+      return;
+    }
+    let cancelled = false;
+    const key = couponCheckKey;
+    const timer = setTimeout(async () => {
+      try {
+        const res = await apiFetch('/api/campaigns/validate', {
+          method: 'POST',
+          body: JSON.stringify({
+            code: normalizedCouponInput,
+            rewardDiscountKurus: discountKurus,
+            items: cart.map((item) => ({
+              productId: item.productId,
+              quantity: item.quantity,
+              extraIds: item.extras.map((ex) => ex.id),
+            })),
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (cancelled) return;
+        if (!res.ok) {
+          setCouponCheck({
+            key,
+            result: null,
+            error: normalizedCouponInput ? data.error || 'Kupon uygulanamadı.' : null,
+          });
+          return;
+        }
+        setCouponCheck({ key, result: data as CampaignValidationResult, error: null });
+      } catch {
+        if (!cancelled) {
+          setCouponCheck({
+            key,
+            result: null,
+            error: normalizedCouponInput ? 'Kupon kontrol edilemedi.' : null,
+          });
+        }
+      }
+    }, 250);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [apiFetch, cart, couponCheckKey, discountKurus, normalizedCouponInput]);
 
   // Sepet değişip seçili ödül artık uygun değilse seçimi temizle
   useEffect(() => {
@@ -139,6 +221,10 @@ export function CheckoutPage() {
       );
       return;
     }
+    if (couponError) {
+      setError(couponError);
+      return;
+    }
 
     setSubmitting(true);
     try {
@@ -153,6 +239,7 @@ export function CheckoutPage() {
           address: orderType === 'delivery' ? address : '',
           note,
           rewardId: activeReward ? activeReward.id : null,
+          couponCode: normalizedCouponInput,
           items: cart.map((item) => ({
             productId: item.productId,
             quantity: item.quantity,
@@ -168,6 +255,8 @@ export function CheckoutPage() {
       setCompletedOrder(data.order);
       clearCart();
       setSelectedRewardId(null);
+      setCouponInput('');
+      setCouponCheck(null);
       showToast('Siparişiniz başarıyla oluşturuldu.');
       // Puan bakiyesi ve profil (header/hesap sayfası) güncel kalsın
       await Promise.allSettled([refreshProfile(), loadLoyalty()]);
@@ -285,6 +374,19 @@ export function CheckoutPage() {
                   <span className="tabular-nums">-{formatTRY(completedOrder.discountKurus ?? 0)}</span>
                 </div>
               )}
+              {(completedOrder.campaignDiscountKurus ?? 0) > 0 && (
+                <div className="flex justify-between border-t border-[#E8DCCB] pt-3 text-emerald-700">
+                  <span>
+                    Kampanya İndirimi
+                    {completedOrder.campaignNameSnapshot
+                      ? ` (${completedOrder.campaignNameSnapshot}${completedOrder.campaignCodeSnapshot ? ` · ${completedOrder.campaignCodeSnapshot}` : ''})`
+                      : ''}
+                  </span>
+                  <span className="tabular-nums">
+                    -{formatTRY(completedOrder.campaignDiscountKurus ?? 0)}
+                  </span>
+                </div>
+              )}
               <div className="flex justify-between border-t border-[#E8DCCB] pt-3 text-base font-semibold text-[#3B2418]">
                 <span>Genel Toplam</span>
                 <span className="tabular-nums">{formatTRY(completedOrder.totalKurus)}</span>
@@ -292,7 +394,12 @@ export function CheckoutPage() {
               {loyalty && loyalty.loyaltyEnabled && memberId && (
                 (() => {
                   const earned = calculateEarnedPoints(
-                    Math.max(0, completedOrder.subtotalKurus - (completedOrder.discountKurus ?? 0)),
+                    Math.max(
+                      0,
+                      completedOrder.subtotalKurus -
+                        (completedOrder.discountKurus ?? 0) -
+                        (completedOrder.campaignDiscountKurus ?? 0),
+                    ),
                     loyalty.earnRate,
                   );
                   if (earned <= 0) return null;
@@ -504,6 +611,52 @@ export function CheckoutPage() {
                 )}
               </div>
 
+              <div className="rounded-2xl border border-[#E8DCCB] bg-[#EFE8DC]/70 p-5">
+                <div className="flex items-center gap-2">
+                  <Tag className="h-4 w-4 text-[#795548]" />
+                  <h2 className="text-sm font-semibold text-[#3B2418]">Kampanya / Kupon Kodu</h2>
+                </div>
+                <div className="mt-3 flex gap-2">
+                  <input
+                    id="coupon-code"
+                    value={couponInput}
+                    onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
+                    maxLength={30}
+                    autoComplete="off"
+                    placeholder="Örn. ILK15"
+                    aria-label="Kampanya veya kupon kodu"
+                    className="h-10 min-w-0 flex-1 rounded-xl border border-[#E8DCCB] bg-white/85 px-3.5 text-sm uppercase tracking-wide focus:border-[#3B2418] focus:outline-none"
+                  />
+                  {couponInput && (
+                    <button
+                      type="button"
+                      onClick={() => setCouponInput('')}
+                      className="h-10 shrink-0 rounded-xl border border-[#3B2418]/25 bg-white px-3.5 text-xs font-medium text-[#3B2418] hover:bg-[#E8DCCB]"
+                    >
+                      Temizle
+                    </button>
+                  )}
+                </div>
+                {couponError ? (
+                  <p className="mt-2 text-xs text-red-700">{couponError}</p>
+                ) : couponChecking ? (
+                  <p className="mt-2 text-xs text-[#795548]">Kupon kontrol ediliyor...</p>
+                ) : activeCampaignPreview?.campaign && campaignDiscountKurus > 0 ? (
+                  <p className="mt-2 text-xs text-emerald-700">
+                    {activeCampaignPreview.autoApplied
+                      ? 'Otomatik kampanya uygulanacak: '
+                      : 'Kupon uygulandı: '}
+                    <strong>{activeCampaignPreview.campaign.name}</strong> (−
+                    {formatTRY(campaignDiscountKurus)})
+                  </p>
+                ) : normalizedCouponInput === '' ? (
+                  <p className="mt-2 text-xs leading-relaxed text-[#5C5149]">
+                    Geçerli bir kampanya veya kupon kodunuz varsa yukarıya girin. Kod girmeden
+                    geçerli otomatik kampanyalar da siparişinize uygulanır.
+                  </p>
+                ) : null}
+              </div>
+
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
                   <label htmlFor="ord-name" className="block text-sm font-medium text-[#3B2418]">
@@ -638,6 +791,15 @@ export function CheckoutPage() {
                     <span className="tabular-nums">-{formatTRY(discountKurus)}</span>
                   </div>
                 )}
+                {campaignDiscountKurus > 0 && activeCampaignPreview?.campaign && (
+                  <div className="flex justify-between text-emerald-700">
+                    <span>
+                      Kampanya İndirimi ({activeCampaignPreview.campaign.name}
+                      {activeCampaignPreview.autoApplied ? ' · Otomatik' : ''})
+                    </span>
+                    <span className="tabular-nums">-{formatTRY(campaignDiscountKurus)}</span>
+                  </div>
+                )}
                 {orderType === 'delivery' && (
                   <div className="flex justify-between text-[#5C5149]">
                     <span>Teslimat Ücreti</span>
@@ -742,6 +904,28 @@ export function CheckoutPage() {
                   </div>
                 ))}
               </div>
+              {(trackedOrder.discountKurus ?? 0) > 0 && (
+                <div className="flex justify-between border-t border-[#E8DCCB] pt-3 text-emerald-700">
+                  <span>
+                    Ödül İndirimi
+                    {trackedOrder.rewardNameSnapshot ? ` (${trackedOrder.rewardNameSnapshot})` : ''}
+                  </span>
+                  <span className="tabular-nums">-{formatTRY(trackedOrder.discountKurus ?? 0)}</span>
+                </div>
+              )}
+              {(trackedOrder.campaignDiscountKurus ?? 0) > 0 && (
+                <div className="flex justify-between border-t border-[#E8DCCB] pt-3 text-emerald-700">
+                  <span>
+                    Kampanya İndirimi
+                    {trackedOrder.campaignNameSnapshot
+                      ? ` (${trackedOrder.campaignNameSnapshot})`
+                      : ''}
+                  </span>
+                  <span className="tabular-nums">
+                    -{formatTRY(trackedOrder.campaignDiscountKurus ?? 0)}
+                  </span>
+                </div>
+              )}
               <div className="flex justify-between border-t border-[#E8DCCB] pt-3 text-base font-semibold text-[#3B2418]">
                 <span>Toplam</span>
                 <span className="tabular-nums">{formatTRY(trackedOrder.totalKurus)}</span>

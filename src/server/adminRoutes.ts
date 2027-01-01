@@ -9,6 +9,7 @@ import { db } from '../db/index.ts';
 import {
   admins,
   cafeTables,
+  campaignRedemptions,
   categories,
   contactMessages,
   gallery,
@@ -28,6 +29,7 @@ import { calculateEarnedPoints } from '../utils/loyalty.ts';
 import { isValidSafeUrl, slugifyTr } from '../utils/pricing.ts';
 import { getLoyaltySettings } from './loyaltyService.ts';
 import { registerLoyaltyAdminRoutes } from './loyaltyRoutes.ts';
+import { registerCampaignAdminRoutes } from './campaignRoutes.ts';
 
 // Sipariş ve rezervasyon görüntüleme: yöneticiler ve kafe çalışanları
 export const operationsRouter = Router();
@@ -39,6 +41,8 @@ adminRouter.use(requireAdmin);
 
 // Sadakat ve puan yönetimi (yalnızca yöneticiler)
 registerLoyaltyAdminRoutes(adminRouter);
+// Kampanya ve kupon yönetimi (yalnızca yöneticiler)
+registerCampaignAdminRoutes(adminRouter);
 
 const UPLOAD_DIR = path.resolve(process.cwd(), 'src', 'assets', 'uploads');
 
@@ -402,12 +406,23 @@ adminRouter.patch('/orders/:id/status', async (req, res) => {
       const loyalty = { earnedPoints: 0, refundedPoints: 0, revokedPoints: 0 };
       const userId = existing.userId;
 
+      // Sipariş iptal edilirse kampanya/kupon kullanımı da iptal edilir (limitler serbest kalır)
+      if (nextStatus === 'cancelled' && existing.status !== 'cancelled') {
+        await tx
+          .update(campaignRedemptions)
+          .set({ status: 'cancelled', cancelledAt: new Date() })
+          .where(and(eq(campaignRedemptions.orderId, existing.id), eq(campaignRedemptions.status, 'active')));
+      }
+
       if (userId && existing.status !== nextStatus) {
         // Sipariş teslim edildiğinde puan kazandır (aynı sipariş için yalnızca bir kez)
         if (nextStatus === 'delivered') {
           const loyaltySettings = await getLoyaltySettings();
           if (loyaltySettings.enabled) {
-            const payableBaseKurus = Math.max(0, existing.subtotalKurus - existing.discountKurus);
+            const payableBaseKurus = Math.max(
+              0,
+              existing.subtotalKurus - existing.discountKurus - existing.campaignDiscountKurus,
+            );
             const earned = calculateEarnedPoints(payableBaseKurus, loyaltySettings.earnRate);
             if (earned > 0) {
               const inserted = await tx
