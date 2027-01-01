@@ -95,7 +95,11 @@ export interface Order {
   paymentMethod: string;
   subtotalKurus: number;
   deliveryFeeKurus: number;
+  discountKurus?: number;
   totalKurus: number;
+  rewardId?: number | null;
+  rewardNameSnapshot?: string;
+  pointsSpent?: number;
   status: string;
   createdAt: string;
   items?: OrderItemSnapshot[];
@@ -124,6 +128,51 @@ export interface Principal {
   username?: string;
   role: 'customer' | 'admin' | 'staff';
   mustChangePassword?: boolean;
+  points?: number;
+}
+
+export interface Reward {
+  id: number;
+  name: string;
+  description: string;
+  pointsCost: number;
+  type: 'discount' | 'free_product';
+  discountKurus: number;
+  productId: number | null;
+  productName?: string | null;
+  isActive: boolean;
+  sortOrder: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface CustomerReward extends Reward {
+  eligible: boolean;
+  missingPoints: number;
+}
+
+export interface LoyaltyTransaction {
+  id: number;
+  userId: number;
+  orderId?: number | null;
+  rewardId?: number | null;
+  type: 'earn' | 'redeem' | 'manual_add' | 'manual_deduct' | 'refund' | 'revoke';
+  points: number;
+  description: string;
+  createdAt: string;
+  customerName?: string | null;
+  customerEmail?: string | null;
+  orderNumber?: string | null;
+  rewardName?: string | null;
+  adminName?: string | null;
+}
+
+export interface CustomerLoyalty {
+  loyaltyEnabled: boolean;
+  earnRate: number;
+  balance: number;
+  rewards: CustomerReward[];
+  transactions: LoyaltyTransaction[];
 }
 
 export interface ContactMessage {

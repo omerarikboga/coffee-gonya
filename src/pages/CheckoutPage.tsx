@@ -1,7 +1,12 @@
-import { FormEvent, useEffect, useState } from 'react';
-import { CheckCircle2, Search, ShoppingBag } from 'lucide-react';
+import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { CheckCircle2, Gift, Search, ShoppingBag } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import type { Order } from '../types';
+import type { CustomerLoyalty, CustomerReward, Order } from '../types';
+import {
+  calculateEarnedPoints,
+  calculateRewardDiscount,
+  formatPoints,
+} from '../utils/loyalty';
 import {
   ORDER_STATUS_LABELS,
   ORDER_TYPE_LABELS,
@@ -18,6 +23,7 @@ export function CheckoutPage() {
     activeTable,
     principal,
     apiFetch,
+    refreshProfile,
     navigate,
     showToast,
   } = useApp();
@@ -33,11 +39,17 @@ export function CheckoutPage() {
   const [error, setError] = useState<string | null>(null);
   const [completedOrder, setCompletedOrder] = useState<Order | null>(null);
 
+  // Sadakat / puan durumu
+  const [loyalty, setLoyalty] = useState<CustomerLoyalty | null>(null);
+  const [selectedRewardId, setSelectedRewardId] = useState<number | null>(null);
+
   // Tracking state
   const [trackCode, setTrackCode] = useState('');
   const [trackPhone, setTrackPhone] = useState('');
   const [trackedOrder, setTrackedOrder] = useState<Order | null>(null);
   const [trackError, setTrackError] = useState<string | null>(null);
+
+  const memberId = principal?.kind === 'user' ? principal.id : null;
 
   useEffect(() => {
     if (principal) {
@@ -46,6 +58,25 @@ export function CheckoutPage() {
       setCustomerEmail((v) => v || principal.email || '');
     }
   }, [principal]);
+
+  const loadLoyalty = useCallback(async () => {
+    if (!memberId) {
+      setLoyalty(null);
+      return;
+    }
+    try {
+      const res = await apiFetch('/api/auth/loyalty');
+      if (res.ok) {
+        setLoyalty(await res.json());
+      }
+    } catch {
+      // sadakat bilgisi alınamazsa sipariş akışı etkilenmez
+    }
+  }, [apiFetch, memberId]);
+
+  useEffect(() => {
+    void loadLoyalty();
+  }, [loadLoyalty]);
 
   const deliveryFeeKurus = Number(settings['delivery_fee_kurus'] ?? '3500');
   const minimumOrderKurus = Number(settings['minimum_order_kurus'] ?? '18000');
@@ -60,6 +91,40 @@ export function CheckoutPage() {
     deliveryFeeKurus,
     minimumOrderKurus,
   );
+
+  const cartRewardItems = cart.map((item) => ({
+    productId: item.productId,
+    unitPriceKurus: item.unitPriceKurus,
+    quantity: item.quantity,
+  }));
+
+  const rewardDiscountFor = (reward: CustomerReward) =>
+    calculateRewardDiscount(reward, cartRewardItems, totals.subtotalKurus);
+
+  const rewardUsable = (reward: CustomerReward) =>
+    Boolean(loyalty) &&
+    (loyalty as CustomerLoyalty).balance >= reward.pointsCost &&
+    rewardDiscountFor(reward) > 0;
+
+  const selectedReward = loyalty && selectedRewardId
+    ? loyalty.rewards.find((r) => r.id === selectedRewardId) ?? null
+    : null;
+  const activeReward = selectedReward && rewardUsable(selectedReward) ? selectedReward : null;
+  const discountKurus = activeReward
+    ? calculateRewardDiscount(activeReward, cartRewardItems, totals.subtotalKurus)
+    : 0;
+  const finalTotalKurus = totals.totalKurus - discountKurus;
+  const estimatedEarnedPoints =
+    loyalty && loyalty.loyaltyEnabled && memberId
+      ? calculateEarnedPoints(Math.max(0, totals.subtotalKurus - discountKurus), loyalty.earnRate)
+      : 0;
+
+  // Sepet değişip seçili ödül artık uygun değilse seçimi temizle
+  useEffect(() => {
+    if (selectedRewardId && !activeReward) {
+      setSelectedRewardId(null);
+    }
+  }, [selectedRewardId, activeReward]);
 
   const handleSubmitOrder = async (e: FormEvent) => {
     e.preventDefault();
@@ -87,6 +152,7 @@ export function CheckoutPage() {
           tableNumber: orderType === 'dine_in' ? activeTable : null,
           address: orderType === 'delivery' ? address : '',
           note,
+          rewardId: activeReward ? activeReward.id : null,
           items: cart.map((item) => ({
             productId: item.productId,
             quantity: item.quantity,
@@ -101,7 +167,10 @@ export function CheckoutPage() {
       }
       setCompletedOrder(data.order);
       clearCart();
+      setSelectedRewardId(null);
       showToast('Siparişiniz başarıyla oluşturuldu.');
+      // Puan bakiyesi ve profil (header/hesap sayfası) güncel kalsın
+      await Promise.allSettled([refreshProfile(), loadLoyalty()]);
     } catch {
       setError('Bağlantı hatası oluştu.');
     } finally {
@@ -205,10 +274,37 @@ export function CheckoutPage() {
                   </div>
                 ))}
               </div>
+              {(completedOrder.discountKurus ?? 0) > 0 && (
+                <div className="flex justify-between border-t border-[#E8DCCB] pt-3 text-emerald-700">
+                  <span>
+                    Ödül İndirimi
+                    {completedOrder.rewardNameSnapshot
+                      ? ` (${completedOrder.rewardNameSnapshot})`
+                      : ''}
+                  </span>
+                  <span className="tabular-nums">-{formatTRY(completedOrder.discountKurus ?? 0)}</span>
+                </div>
+              )}
               <div className="flex justify-between border-t border-[#E8DCCB] pt-3 text-base font-semibold text-[#3B2418]">
                 <span>Genel Toplam</span>
                 <span className="tabular-nums">{formatTRY(completedOrder.totalKurus)}</span>
               </div>
+              {loyalty && loyalty.loyaltyEnabled && memberId && (
+                (() => {
+                  const earned = calculateEarnedPoints(
+                    Math.max(0, completedOrder.subtotalKurus - (completedOrder.discountKurus ?? 0)),
+                    loyalty.earnRate,
+                  );
+                  if (earned <= 0) return null;
+                  return (
+                    <p className="text-xs text-[#795548]">
+                      Siparişiniz teslim edildiğinde hesabınıza{' '}
+                      <strong className="text-[#3B2418] tabular-nums">+{earned} puan</strong>{' '}
+                      eklenecek.
+                    </p>
+                  );
+                })()
+              )}
             </div>
 
             <div className="mt-7 flex justify-center gap-3">
@@ -291,6 +387,121 @@ export function CheckoutPage() {
                     </button>
                   )}
                 </div>
+              </div>
+
+              <div className="rounded-2xl border border-[#E8DCCB] bg-[#EFE8DC]/70 p-5">
+                <div className="flex items-center gap-2">
+                  <Gift className="h-4 w-4 text-[#795548]" />
+                  <h2 className="text-sm font-semibold text-[#3B2418]">Puan &amp; Ödül</h2>
+                </div>
+                {!memberId ? (
+                  <div className="mt-3">
+                    <p className="text-xs leading-relaxed text-[#5C5149]">
+                      Puan kazanmak ve biriken puanlarınızı ödül için kullanmak üzere müşteri
+                      hesabınızla giriş yapın. Sepetiniz giriş yaptıktan sonra da korunur.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => navigate('/giris')}
+                      className="mt-3 h-9 rounded-xl border border-[#3B2418]/25 bg-white px-4 text-xs font-medium text-[#3B2418] hover:bg-[#E8DCCB]"
+                    >
+                      Giriş Yap / Üye Ol
+                    </button>
+                  </div>
+                ) : !loyalty ? (
+                  <p className="mt-3 text-xs text-[#5C5149]">Puan bilgileriniz yükleniyor...</p>
+                ) : !loyalty.loyaltyEnabled ? (
+                  <p className="mt-3 text-xs text-[#5C5149]">
+                    Sadakat programı şu anda geçici olarak kapalı. Puan kazanımı ve ödül kullanımı
+                    devre dışı.
+                  </p>
+                ) : (
+                  <>
+                    <p className="mt-2 text-xs leading-relaxed text-[#5C5149]">
+                      Puan bakiyeniz:{' '}
+                      <strong className="text-[#3B2418] tabular-nums">
+                        {formatPoints(loyalty.balance)}
+                      </strong>
+                      {estimatedEarnedPoints > 0 && (
+                        <>
+                          {' '}
+                          · Bu sipariş teslim edildiğinde tahmini{' '}
+                          <strong className="text-[#3B2418] tabular-nums">
+                            +{estimatedEarnedPoints} puan
+                          </strong>{' '}
+                          kazanırsınız.
+                        </>
+                      )}
+                    </p>
+                    <div className="mt-3 space-y-2">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedRewardId(null)}
+                        className={`flex w-full items-center justify-between rounded-xl border px-4 py-2.5 text-left text-sm transition-colors ${
+                          !activeReward
+                            ? 'border-[#3B2418] bg-[#3B2418] text-[#F7F3EC]'
+                            : 'border-[#E8DCCB] bg-white/80 text-[#3B2418] hover:border-[#C89B5C]'
+                        }`}
+                      >
+                        <span>Ödül kullanma</span>
+                        {!activeReward && <span className="text-xs">Seçili</span>}
+                      </button>
+                      {loyalty.rewards.length === 0 && (
+                        <p className="text-xs text-[#795548]">
+                          Şu anda tanımlı aktif bir ödül bulunmuyor.
+                        </p>
+                      )}
+                      {loyalty.rewards.map((r) => {
+                        const hasBalance = loyalty.balance >= r.pointsCost;
+                        const applicable = rewardDiscountFor(r) > 0;
+                        const usable = hasBalance && applicable;
+                        const selected = activeReward?.id === r.id;
+                        const reason = !hasBalance
+                          ? `${formatPoints(r.missingPoints)} daha gerekli`
+                          : !applicable
+                            ? r.type === 'free_product'
+                              ? `Sepetinizde ${r.productName ?? 'ilgili ürün'} bulunmalı`
+                              : 'Bu siparişte kullanılamaz'
+                            : '';
+                        return (
+                          <button
+                            key={r.id}
+                            type="button"
+                            disabled={!usable}
+                            onClick={() => setSelectedRewardId(selected ? null : r.id)}
+                            className={`flex w-full items-start justify-between gap-3 rounded-xl border px-4 py-2.5 text-left text-sm transition-colors ${
+                              selected
+                                ? 'border-[#3B2418] bg-[#3B2418] text-[#F7F3EC]'
+                                : usable
+                                  ? 'border-[#E8DCCB] bg-white/80 text-[#3B2418] hover:border-[#C89B5C]'
+                                  : 'cursor-not-allowed border-[#E8DCCB] bg-white/40 text-[#795548]'
+                            }`}
+                          >
+                            <span className="flex flex-col">
+                              <span className="font-medium">{r.name}</span>
+                              <span
+                                className={`text-xs ${
+                                  selected ? 'text-[#E8DCCB]' : 'text-[#795548]'
+                                }`}
+                              >
+                                {r.type === 'free_product'
+                                  ? `Ücretsiz ${r.productName ?? 'ürün'}`
+                                  : `${formatTRY(r.discountKurus)} indirim`}{' '}
+                                · {formatPoints(r.pointsCost)}
+                                {reason ? ` · ${reason}` : ''}
+                              </span>
+                            </span>
+                            {usable && (
+                              <span className="shrink-0 text-xs font-semibold tabular-nums">
+                                {selected ? 'Seçili' : `-${formatTRY(rewardDiscountFor(r))}`}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
               </div>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -387,7 +598,7 @@ export function CheckoutPage() {
               >
                 {submitting
                   ? 'Sipariş Oluşturuluyor...'
-                  : `Siparişi Onayla · ${formatTRY(totals.totalKurus)}`}
+                  : `Siparişi Onayla · ${formatTRY(finalTotalKurus)}`}
               </button>
             </div>
 
@@ -421,6 +632,12 @@ export function CheckoutPage() {
                   <span>Ara Toplam</span>
                   <span className="tabular-nums">{formatTRY(totals.subtotalKurus)}</span>
                 </div>
+                {discountKurus > 0 && activeReward && (
+                  <div className="flex justify-between text-emerald-700">
+                    <span>Ödül İndirimi ({activeReward.name})</span>
+                    <span className="tabular-nums">-{formatTRY(discountKurus)}</span>
+                  </div>
+                )}
                 {orderType === 'delivery' && (
                   <div className="flex justify-between text-[#5C5149]">
                     <span>Teslimat Ücreti</span>
@@ -435,8 +652,17 @@ export function CheckoutPage() {
                 )}
                 <div className="flex justify-between border-t border-[#E8DCCB] pt-3 text-base font-semibold text-[#3B2418]">
                   <span>Genel Toplam</span>
-                  <span className="tabular-nums">{formatTRY(totals.totalKurus)}</span>
+                  <span className="tabular-nums">{formatTRY(finalTotalKurus)}</span>
                 </div>
+                {estimatedEarnedPoints > 0 && (
+                  <p className="pt-1 text-xs text-[#795548]">
+                    Teslim edildiğinde{' '}
+                    <strong className="text-[#3B2418] tabular-nums">
+                      +{estimatedEarnedPoints} puan
+                    </strong>{' '}
+                    kazanacaksınız.
+                  </p>
+                )}
               </div>
             </aside>
           </form>

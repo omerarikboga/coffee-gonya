@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { and, asc, desc, eq, gte, ne } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, ne, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../db/index.ts';
 import {
@@ -7,21 +7,26 @@ import {
   categories,
   contactMessages,
   gallery,
+  loyaltyTransactions,
   orderItems,
   orders,
   productExtras,
   products,
   reservations,
   reviews,
+  rewards,
   settings,
+  users,
 } from '../db/schema.ts';
 import { generateCode } from '../lib/security.ts';
 import { optionalAuth, type AuthRequest } from '../middleware/auth.ts';
+import { calculateRewardDiscount } from '../utils/loyalty.ts';
 import {
   calculateLineTotalKurus,
   calculateOrderTotals,
   checkReservationAvailability,
 } from '../utils/pricing.ts';
+import { LoyaltyRuleError } from './loyaltyService.ts';
 
 export const publicRouter = Router();
 
@@ -294,6 +299,7 @@ const orderSchema = z.object({
   tableNumber: z.number().int().positive().max(200).nullable().optional(),
   address: z.string().trim().max(300).optional().default(''),
   note: z.string().trim().max(400).optional().default(''),
+  rewardId: z.number().int().positive().nullable().optional(),
   items: z
     .array(
       z.object({
@@ -397,15 +403,65 @@ publicRouter.post('/orders', optionalAuth, async (req: AuthRequest, res) => {
       return;
     }
 
+    const memberUserId =
+      req.principal?.kind === 'user' && req.principal.userId ? req.principal.userId : null;
+
+    // Sadakat ödülü kullanımı (yalnızca giriş yapmış müşteriler)
+    let appliedReward: { id: number; name: string; pointsCost: number } | null = null;
+    let discountKurus = 0;
+    if (data.rewardId) {
+      if (!memberUserId) {
+        res.status(401).json({ error: 'Ödül kullanmak için müşteri hesabınızla giriş yapmalısınız.' });
+        return;
+      }
+      if ((settingsMap['loyalty_enabled'] ?? 'true') === 'false') {
+        res.status(400).json({ error: 'Sadakat programı şu anda kapalı olduğu için ödül kullanılamıyor.' });
+        return;
+      }
+      const [reward] = await db.select().from(rewards).where(eq(rewards.id, data.rewardId)).limit(1);
+      if (!reward || !reward.isActive) {
+        res.status(400).json({ error: 'Seçilen ödül artık kullanılamıyor.' });
+        return;
+      }
+      if (reward.type === 'free_product' && !reward.productId) {
+        res.status(400).json({ error: 'Bu ödül şu anda kullanılamıyor.' });
+        return;
+      }
+      const computedDiscount = calculateRewardDiscount(reward, resolvedItems, totals.subtotalKurus);
+      if (computedDiscount <= 0) {
+        res.status(400).json({
+          error:
+            reward.type === 'free_product'
+              ? 'Bu ödülü kullanmak için sepetinizde ilgili ürün bulunmalıdır.'
+              : 'Bu ödül bu siparişte kullanılamıyor.',
+        });
+        return;
+      }
+      appliedReward = { id: reward.id, name: reward.name, pointsCost: reward.pointsCost };
+      discountKurus = computedDiscount;
+    }
+
     const orderNumber = generateCode('CG');
     const paymentMethod = data.orderType === 'delivery' ? 'cash_on_delivery' : 'pay_at_cafe';
 
     const createdOrder = await db.transaction(async (tx) => {
+      // Puan düşümü atomiktir: bakiye yeterli değilse işlem geri alınır (çift harcama engellenir)
+      if (appliedReward && memberUserId) {
+        const [deducted] = await tx
+          .update(users)
+          .set({ points: sql`${users.points} - ${appliedReward.pointsCost}` })
+          .where(and(eq(users.id, memberUserId), gte(users.points, appliedReward.pointsCost)))
+          .returning({ points: users.points });
+        if (!deducted) {
+          throw new LoyaltyRuleError('Yetersiz puan. Lütfen puan bakiyenizi kontrol edin.');
+        }
+      }
+
       const [inserted] = await tx
         .insert(orders)
         .values({
           orderNumber,
-          userId: req.principal?.kind === 'user' ? req.principal.userId ?? null : null,
+          userId: memberUserId,
           tableNumber: data.orderType === 'dine_in' ? data.tableNumber ?? null : null,
           customerName: data.customerName,
           customerPhone: data.customerPhone,
@@ -416,7 +472,11 @@ publicRouter.post('/orders', optionalAuth, async (req: AuthRequest, res) => {
           paymentMethod,
           subtotalKurus: totals.subtotalKurus,
           deliveryFeeKurus: totals.deliveryFeeKurus,
-          totalKurus: totals.totalKurus,
+          discountKurus,
+          totalKurus: totals.totalKurus - discountKurus,
+          rewardId: appliedReward?.id ?? null,
+          rewardNameSnapshot: appliedReward?.name ?? '',
+          pointsSpent: appliedReward?.pointsCost ?? 0,
           status: 'new',
         })
         .returning();
@@ -434,6 +494,17 @@ publicRouter.post('/orders', optionalAuth, async (req: AuthRequest, res) => {
         })),
       );
 
+      if (appliedReward && memberUserId && inserted) {
+        await tx.insert(loyaltyTransactions).values({
+          userId: memberUserId,
+          orderId: inserted.id,
+          rewardId: appliedReward.id,
+          type: 'redeem',
+          points: -appliedReward.pointsCost,
+          description: `Sipariş ${orderNumber} için "${appliedReward.name}" ödülü kullanıldı`,
+        });
+      }
+
       return inserted;
     });
 
@@ -444,6 +515,10 @@ publicRouter.post('/orders', optionalAuth, async (req: AuthRequest, res) => {
       },
     });
   } catch (error) {
+    if (error instanceof LoyaltyRuleError) {
+      res.status(400).json({ error: error.message });
+      return;
+    }
     console.error('Order creation error:', error);
     res.status(500).json({ error: 'Sipariş oluşturulamadı. Lütfen tekrar deneyin.' });
   }

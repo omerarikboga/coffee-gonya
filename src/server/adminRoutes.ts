@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Router } from 'express';
-import { and, asc, desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import QRCode from 'qrcode';
 import { z } from 'zod';
 import { db } from '../db/index.ts';
@@ -12,6 +12,7 @@ import {
   categories,
   contactMessages,
   gallery,
+  loyaltyTransactions,
   orderItems,
   orders,
   productExtras,
@@ -23,7 +24,10 @@ import {
 } from '../db/schema.ts';
 import { requireAdmin, requireStaff } from '../middleware/auth.ts';
 import { hashPassword } from '../lib/security.ts';
+import { calculateEarnedPoints } from '../utils/loyalty.ts';
 import { isValidSafeUrl, slugifyTr } from '../utils/pricing.ts';
+import { getLoyaltySettings } from './loyaltyService.ts';
+import { registerLoyaltyAdminRoutes } from './loyaltyRoutes.ts';
 
 // Sipariş ve rezervasyon görüntüleme: yöneticiler ve kafe çalışanları
 export const operationsRouter = Router();
@@ -32,6 +36,9 @@ operationsRouter.use(requireStaff);
 // Diğer tüm yönetim işlemleri: yalnızca yöneticiler
 export const adminRouter = Router();
 adminRouter.use(requireAdmin);
+
+// Sadakat ve puan yönetimi (yalnızca yöneticiler)
+registerLoyaltyAdminRoutes(adminRouter);
 
 const UPLOAD_DIR = path.resolve(process.cwd(), 'src', 'assets', 'uploads');
 
@@ -378,13 +385,123 @@ adminRouter.patch('/orders/:id/status', async (req, res) => {
     res.status(400).json({ error: 'Geçersiz sipariş durumu.' });
     return;
   }
+  const nextStatus = parsed.data.status;
   try {
-    const [row] = await db
-      .update(orders)
-      .set({ status: parsed.data.status, updatedAt: new Date() })
-      .where(eq(orders.id, id))
-      .returning();
-    res.json({ order: row });
+    const result = await db.transaction(async (tx) => {
+      const [existing] = await tx.select().from(orders).where(eq(orders.id, id)).limit(1);
+      if (!existing) {
+        return { notFound: true as const };
+      }
+
+      const [row] = await tx
+        .update(orders)
+        .set({ status: nextStatus, updatedAt: new Date() })
+        .where(eq(orders.id, id))
+        .returning();
+
+      const loyalty = { earnedPoints: 0, refundedPoints: 0, revokedPoints: 0 };
+      const userId = existing.userId;
+
+      if (userId && existing.status !== nextStatus) {
+        // Sipariş teslim edildiğinde puan kazandır (aynı sipariş için yalnızca bir kez)
+        if (nextStatus === 'delivered') {
+          const loyaltySettings = await getLoyaltySettings();
+          if (loyaltySettings.enabled) {
+            const payableBaseKurus = Math.max(0, existing.subtotalKurus - existing.discountKurus);
+            const earned = calculateEarnedPoints(payableBaseKurus, loyaltySettings.earnRate);
+            if (earned > 0) {
+              const inserted = await tx
+                .insert(loyaltyTransactions)
+                .values({
+                  userId,
+                  orderId: existing.id,
+                  type: 'earn',
+                  points: earned,
+                  description: `Sipariş ${existing.orderNumber} teslim edildi`,
+                })
+                .onConflictDoNothing()
+                .returning({ id: loyaltyTransactions.id });
+              if (inserted.length > 0) {
+                await tx
+                  .update(users)
+                  .set({ points: sql`${users.points} + ${earned}` })
+                  .where(eq(users.id, userId));
+                loyalty.earnedPoints = earned;
+              }
+            }
+          }
+        }
+
+        // Sipariş iptal edilirse kullanılan ödül puanını iade et, kazanılan puanları geri al
+        if (nextStatus === 'cancelled') {
+          if (existing.pointsSpent > 0) {
+            const inserted = await tx
+              .insert(loyaltyTransactions)
+              .values({
+                userId,
+                orderId: existing.id,
+                rewardId: existing.rewardId,
+                type: 'refund',
+                points: existing.pointsSpent,
+                description: `Sipariş ${existing.orderNumber} iptal edildi: ödül puanı iadesi`,
+              })
+              .onConflictDoNothing()
+              .returning({ id: loyaltyTransactions.id });
+            if (inserted.length > 0) {
+              await tx
+                .update(users)
+                .set({ points: sql`${users.points} + ${existing.pointsSpent}` })
+                .where(eq(users.id, userId));
+              loyalty.refundedPoints = existing.pointsSpent;
+            }
+          }
+
+          const [earnedTx] = await tx
+            .select()
+            .from(loyaltyTransactions)
+            .where(
+              and(eq(loyaltyTransactions.orderId, existing.id), eq(loyaltyTransactions.type, 'earn')),
+            )
+            .limit(1);
+          if (earnedTx && earnedTx.points > 0) {
+            const [targetUser] = await tx
+              .select({ points: users.points })
+              .from(users)
+              .where(eq(users.id, userId))
+              .limit(1);
+            const revokeAmount = Math.min(targetUser?.points ?? 0, earnedTx.points);
+            if (revokeAmount > 0) {
+              const inserted = await tx
+                .insert(loyaltyTransactions)
+                .values({
+                  userId,
+                  orderId: existing.id,
+                  type: 'revoke',
+                  points: -revokeAmount,
+                  description: `Sipariş ${existing.orderNumber} iptal edildi: kazanılan puanlar geri alındı`,
+                })
+                .onConflictDoNothing()
+                .returning({ id: loyaltyTransactions.id });
+              if (inserted.length > 0) {
+                await tx
+                  .update(users)
+                  .set({ points: sql`${users.points} - ${revokeAmount}` })
+                  .where(eq(users.id, userId));
+                loyalty.revokedPoints = revokeAmount;
+              }
+            }
+          }
+        }
+      }
+
+      return { order: row, loyalty };
+    });
+
+    if ('notFound' in result) {
+      res.status(404).json({ error: 'Sipariş bulunamadı.' });
+      return;
+    }
+    res.json(result);
   } catch (error) {
     console.error('Order status update error:', error);
     res.status(500).json({ error: 'Sipariş durumu güncellenemedi.' });

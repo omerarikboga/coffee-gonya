@@ -10,6 +10,7 @@ import {
   verifyPassword,
 } from '../lib/security.ts';
 import { requireAuth, type AuthRequest } from '../middleware/auth.ts';
+import { getCustomerLoyalty } from './loyaltyService.ts';
 
 export const authRouter = Router();
 
@@ -51,6 +52,7 @@ authRouter.post('/register', async (req, res) => {
         phone: users.phone,
         email: users.email,
         role: users.role,
+        points: users.points,
       });
 
     const token = signSessionToken({
@@ -111,6 +113,7 @@ authRouter.post('/login', async (req, res) => {
         phone: user.phone,
         email: user.email,
         role: user.role,
+        points: user.points,
       },
     });
   } catch (error) {
@@ -154,6 +157,7 @@ authRouter.get('/me', requireAuth, async (req: AuthRequest, res) => {
         phone: users.phone,
         email: users.email,
         role: users.role,
+        points: users.points,
         createdAt: users.createdAt,
       })
       .from(users)
@@ -194,6 +198,7 @@ authRouter.put('/profile', requireAuth, async (req: AuthRequest, res) => {
         phone: users.phone,
         email: users.email,
         role: users.role,
+        points: users.points,
       });
 
     res.json({ user: updated, message: 'Profil bilgileriniz güncellendi.' });
@@ -321,6 +326,21 @@ authRouter.post('/my-reservations/:id/cancel', requireAuth, async (req: AuthRequ
   } catch (error) {
     console.error('Cancel my reservation error:', error);
     res.status(500).json({ error: 'Rezervasyon iptal edilemedi.' });
+  }
+});
+
+// Sadakat ve puan bilgileri (müşteri paneli + ödeme ekranı)
+authRouter.get('/loyalty', requireAuth, async (req: AuthRequest, res) => {
+  if (req.principal?.kind !== 'user' || !req.principal.userId) {
+    res.status(403).json({ error: 'Puan bilgileri yalnızca müşteri hesapları için geçerlidir.' });
+    return;
+  }
+  try {
+    const data = await getCustomerLoyalty(req.principal.userId);
+    res.json(data);
+  } catch (error) {
+    console.error('Loyalty fetch error:', error);
+    res.status(500).json({ error: 'Puan bilgileriniz yüklenemedi.' });
   }
 });
 

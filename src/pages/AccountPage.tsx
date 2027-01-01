@@ -1,7 +1,12 @@
 import { FormEvent, useEffect, useState } from 'react';
-import { LogOut } from 'lucide-react';
+import { Gift, LogOut } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import type { Order, Reservation } from '../types';
+import type { CustomerLoyalty, Order, Reservation } from '../types';
+import {
+  LOYALTY_TX_TYPE_LABELS,
+  formatPoints,
+  type LoyaltyTxType,
+} from '../utils/loyalty';
 import {
   ORDER_STATUS_LABELS,
   ORDER_TYPE_LABELS,
@@ -11,9 +16,11 @@ import {
 
 export function AccountPage() {
   const { principal, navigate, apiFetch, logout, refreshProfile, showToast } = useApp();
-  const [tab, setTab] = useState<'orders' | 'reservations' | 'profile'>('orders');
+  const [tab, setTab] = useState<'orders' | 'loyalty' | 'reservations' | 'profile'>('orders');
   const [orders, setOrders] = useState<Order[]>([]);
   const [reservations, setReservations] = useState<Reservation[]>([]);
+  const [loyalty, setLoyalty] = useState<CustomerLoyalty | null>(null);
+  const [loyaltyLoading, setLoyaltyLoading] = useState(true);
   const [fullName, setFullName] = useState(principal?.fullName || '');
   const [phone, setPhone] = useState(principal?.phone || '');
   const [currentPassword, setCurrentPassword] = useState('');
@@ -39,6 +46,27 @@ export function AccountPage() {
       .then((res) => (res.ok ? res.json() : { reservations: [] }))
       .then((data) => setReservations(data.reservations ?? []));
   }, [principal, apiFetch, navigate]);
+
+  // Puan bakiyesi, ödüller ve puan geçmişi (profil her yenilendiğinde güncel kalır)
+  useEffect(() => {
+    if (!principal || principal.kind !== 'user' || principal.role === 'staff') return;
+    let cancelled = false;
+    setLoyaltyLoading(true);
+    apiFetch('/api/auth/loyalty')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled) setLoyalty(data);
+      })
+      .catch(() => {
+        if (!cancelled) setLoyalty(null);
+      })
+      .finally(() => {
+        if (!cancelled) setLoyaltyLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [principal, apiFetch]);
 
   if (!principal || principal.role === 'staff') return null;
 
@@ -120,6 +148,10 @@ export function AccountPage() {
       <div className="mt-6 flex flex-wrap gap-2">
         {[
           { key: 'orders', label: `Siparişlerim (${orders.length})` },
+          {
+            key: 'loyalty',
+            label: loyalty ? `Puan & Ödüller (${loyalty.balance})` : 'Puan & Ödüller',
+          },
           { key: 'reservations', label: `Rezervasyonlarım (${reservations.length})` },
           { key: 'profile', label: 'Profil & Şifre' },
         ].map((item) => (
@@ -169,12 +201,167 @@ export function AccountPage() {
                     </li>
                   ))}
                 </ul>
+                {(ord.discountKurus ?? 0) > 0 && (
+                  <div className="mt-3 flex justify-between text-xs text-[#795548]">
+                    <span>
+                      Ödül İndirimi
+                      {ord.rewardNameSnapshot ? ` (${ord.rewardNameSnapshot})` : ''}
+                    </span>
+                    <span className="tabular-nums text-emerald-700">
+                      -{formatTRY(ord.discountKurus ?? 0)}
+                    </span>
+                  </div>
+                )}
                 <div className="mt-3 flex justify-between border-t border-[#E8DCCB] pt-3 text-sm font-semibold text-[#3B2418]">
                   <span>Toplam</span>
                   <span className="tabular-nums">{formatTRY(ord.totalKurus)}</span>
                 </div>
               </div>
             ))
+          )}
+        </div>
+      )}
+
+      {tab === 'loyalty' && (
+        <div className="mt-8 space-y-8">
+          {loyaltyLoading && !loyalty ? (
+            <p className="rounded-2xl bg-[#EFE8DC]/70 p-8 text-sm text-[#5C5149]">
+              Puan bilgileriniz yükleniyor...
+            </p>
+          ) : !loyalty ? (
+            <p className="rounded-2xl bg-[#EFE8DC]/70 p-8 text-sm text-[#5C5149]">
+              Puan bilgileriniz şu anda yüklenemedi. Lütfen sayfayı yenileyip tekrar deneyin.
+            </p>
+          ) : (
+            <>
+              <div className="rounded-2xl bg-[#3B2418] p-6 text-[#F7F3EC] sm:p-8">
+                <div className="flex flex-col justify-between gap-5 sm:flex-row sm:items-end">
+                  <div>
+                    <p className="text-xs font-medium tracking-wider text-[#C89B5C]">
+                      Puan Bakiyeniz
+                    </p>
+                    <p className="mt-2 font-display text-5xl font-semibold tabular-nums">
+                      {formatPoints(loyalty.balance)}
+                    </p>
+                    <p className="mt-2 max-w-xl text-sm text-[#E8DCCB]/85">
+                      {loyalty.loyaltyEnabled
+                        ? `Her 1 TL harcamaya ${loyalty.earnRate} puan kazanırsınız. Puanlar, siparişiniz teslim edildiğinde hesabınıza eklenir.`
+                        : 'Sadakat programı şu anda geçici olarak kapalıdır.'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => navigate('/menu')}
+                    className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-[#C89B5C] px-5 text-sm font-medium text-[#26160E]"
+                  >
+                    <Gift className="h-4 w-4" />
+                    Sipariş Ver
+                  </button>
+                </div>
+              </div>
+
+              <section>
+                <h2 className="font-display text-2xl font-semibold text-[#3B2418]">Ödüller</h2>
+                <p className="mt-1 text-sm text-[#5C5149]">
+                  Yeterli puana ulaştığınızda ödülü sipariş sırasında kullanabilirsiniz.
+                </p>
+                {loyalty.rewards.length === 0 ? (
+                  <p className="mt-4 rounded-2xl bg-[#EFE8DC]/70 p-8 text-sm text-[#5C5149]">
+                    Şu anda tanımlı aktif bir ödül bulunmuyor.
+                  </p>
+                ) : (
+                  <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
+                    {loyalty.rewards.map((r) => {
+                      const progress = Math.min(
+                        100,
+                        Math.round((loyalty.balance / Math.max(1, r.pointsCost)) * 100),
+                      );
+                      return (
+                        <div
+                          key={r.id}
+                          className={`rounded-2xl border p-5 ${
+                            r.eligible
+                              ? 'border-[#C89B5C] bg-[#EFE8DC]'
+                              : 'border-[#E8DCCB] bg-[#EFE8DC]/60'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <div>
+                              <p className="font-semibold text-[#3B2418]">{r.name}</p>
+                              {r.description && (
+                                <p className="mt-1 text-xs text-[#5C5149]">{r.description}</p>
+                              )}
+                            </div>
+                            <span
+                              className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium ${
+                                r.eligible
+                                  ? 'bg-[#3B2418] text-[#F7F3EC]'
+                                  : 'bg-[#E8DCCB] text-[#3B2418]'
+                              }`}
+                            >
+                              {r.eligible ? 'Kullanılabilir' : `${formatPoints(r.missingPoints)} daha`}
+                            </span>
+                          </div>
+                          <div className="mt-4 flex items-center justify-between text-xs text-[#795548]">
+                            <span>
+                              {r.type === 'free_product'
+                                ? `Ücretsiz ${r.productName ?? 'ürün'}`
+                                : `${formatTRY(r.discountKurus)} indirim`}
+                            </span>
+                            <span className="font-semibold text-[#3B2418] tabular-nums">
+                              {formatPoints(r.pointsCost)}
+                            </span>
+                          </div>
+                          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[#E8DCCB]">
+                            <div
+                              className="h-full rounded-full bg-[#C89B5C]"
+                              style={{ width: `${r.eligible ? 100 : progress}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+
+              <section>
+                <h2 className="font-display text-2xl font-semibold text-[#3B2418]">Puan Geçmişi</h2>
+                {loyalty.transactions.length === 0 ? (
+                  <p className="mt-4 rounded-2xl bg-[#EFE8DC]/70 p-8 text-sm text-[#5C5149]">
+                    Henüz puan hareketiniz bulunmuyor. İlk siparişinizi verin, puan kazanmaya
+                    başlayın.
+                  </p>
+                ) : (
+                  <div className="mt-4 divide-y divide-[#E8DCCB] rounded-2xl bg-[#EFE8DC]/70">
+                    {loyalty.transactions.map((t) => (
+                      <div
+                        key={t.id}
+                        className="flex flex-col justify-between gap-1 px-5 py-4 sm:flex-row sm:items-center"
+                      >
+                        <div>
+                          <p className="text-sm font-medium text-[#3B2418]">
+                            {LOYALTY_TX_TYPE_LABELS[t.type as LoyaltyTxType] ?? t.type}
+                          </p>
+                          <p className="text-xs text-[#5C5149]">{t.description}</p>
+                          <p className="mt-0.5 text-[11px] text-[#795548] tabular-nums">
+                            {new Date(t.createdAt).toLocaleString('tr-TR')}
+                          </p>
+                        </div>
+                        <span
+                          className={`shrink-0 text-sm font-semibold tabular-nums ${
+                            t.points >= 0 ? 'text-emerald-700' : 'text-red-700'
+                          }`}
+                        >
+                          {t.points > 0 ? '+' : ''}
+                          {t.points} puan
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            </>
           )}
         </div>
       )}

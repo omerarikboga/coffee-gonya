@@ -1,4 +1,4 @@
-import { relations } from 'drizzle-orm';
+import { relations, sql } from 'drizzle-orm';
 import {
   boolean,
   index,
@@ -8,6 +8,7 @@ import {
   serial,
   text,
   timestamp,
+  uniqueIndex,
 } from 'drizzle-orm/pg-core';
 
 export const users = pgTable(
@@ -21,6 +22,7 @@ export const users = pgTable(
     passwordHash: text('password_hash'), // scrypt hash for email/password users
     role: text('role').notNull().default('customer'), // 'customer' | 'admin'
     status: text('status').notNull().default('active'), // 'active' | 'blocked'
+    points: integer('points').notNull().default(0), // sadakat puan bakiyesi
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
   (table) => [index('idx_users_email').on(table.email), index('idx_users_phone').on(table.phone)],
@@ -84,6 +86,25 @@ export const productExtras = pgTable(
   (table) => [index('idx_extras_product').on(table.productId)],
 );
 
+// Sadakat ödülleri: indirim veya ücretsiz ürün
+export const rewards = pgTable(
+  'rewards',
+  {
+    id: serial('id').primaryKey(),
+    name: text('name').notNull(),
+    description: text('description').notNull().default(''),
+    pointsCost: integer('points_cost').notNull(), // ödül için gereken puan
+    type: text('type').notNull().default('discount'), // 'discount' | 'free_product'
+    discountKurus: integer('discount_kurus').notNull().default(0), // 'discount' türü için indirim tutarı
+    productId: integer('product_id').references(() => products.id, { onDelete: 'set null' }),
+    isActive: boolean('is_active').notNull().default(true),
+    sortOrder: integer('sort_order').notNull().default(0),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [index('idx_rewards_active').on(table.isActive, table.sortOrder)],
+);
+
 export const orders = pgTable(
   'orders',
   {
@@ -100,7 +121,11 @@ export const orders = pgTable(
     paymentMethod: text('payment_method').notNull().default('pay_at_cafe'), // 'cash_on_delivery' | 'pay_at_cafe'
     subtotalKurus: integer('subtotal_kurus').notNull(),
     deliveryFeeKurus: integer('delivery_fee_kurus').notNull().default(0),
+    discountKurus: integer('discount_kurus').notNull().default(0), // sadakat ödülü indirimi
     totalKurus: integer('total_kurus').notNull(),
+    rewardId: integer('reward_id').references(() => rewards.id, { onDelete: 'set null' }),
+    rewardNameSnapshot: text('reward_name_snapshot').notNull().default(''),
+    pointsSpent: integer('points_spent').notNull().default(0), // bu siparişte kullanılan ödül puanı
     status: text('status').notNull().default('new'), // 'new' | 'confirmed' | 'preparing' | 'ready' | 'on_the_way' | 'delivered' | 'cancelled'
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
@@ -206,6 +231,32 @@ export const cafeTables = pgTable('tables', {
   isActive: boolean('is_active').notNull().default(true),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
+
+// Sadakat puan hareketleri (kazanım, ödül kullanımı, manuel ekleme/düşme, iade, iptal)
+export const loyaltyTransactions = pgTable(
+  'loyalty_transactions',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    orderId: integer('order_id').references(() => orders.id, { onDelete: 'set null' }),
+    rewardId: integer('reward_id').references(() => rewards.id, { onDelete: 'set null' }),
+    type: text('type').notNull(), // 'earn' | 'redeem' | 'manual_add' | 'manual_deduct' | 'refund' | 'revoke'
+    points: integer('points').notNull(), // pozitif: ekleme, negatif: düşme
+    description: text('description').notNull().default(''),
+    createdByAdminId: integer('created_by_admin_id').references(() => admins.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('idx_loyalty_tx_user').on(table.userId),
+    index('idx_loyalty_tx_order').on(table.orderId),
+    index('idx_loyalty_tx_created').on(table.createdAt),
+    uniqueIndex('idx_loyalty_tx_order_type_unique')
+      .on(table.orderId, table.type)
+      .where(sql`${table.orderId} IS NOT NULL AND ${table.type} IN ('earn', 'redeem', 'refund', 'revoke')`),
+  ],
+);
 
 // Relations
 export const categoriesRelations = relations(categories, ({ many }) => ({

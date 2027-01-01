@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useState } from 'react';
 import {
   CalendarDays,
   Coffee,
+  Gift,
   Image as ImageIcon,
   LayoutDashboard,
   LogOut,
@@ -19,6 +20,7 @@ import { CoffeeLogo } from '../components/CoffeeLogo';
 import { AdminDashboardTab } from './admin/AdminDashboardTab';
 import { AdminMenuTab } from './admin/AdminMenuTab';
 import { AdminOrdersTab, AdminReservationsTab } from './admin/AdminOperationsTab';
+import { AdminLoyaltyTab } from './admin/AdminLoyaltyTab';
 import { AdminStaffTab } from './admin/AdminStaffTab';
 import {
   AdminCustomersTab,
@@ -35,6 +37,7 @@ type AdminTab =
   | 'orders'
   | 'reservations'
   | 'customers'
+  | 'loyalty'
   | 'staff'
   | 'reviews'
   | 'gallery'
@@ -48,6 +51,7 @@ const SIDEBAR_ITEMS: Array<{ key: AdminTab; label: string; icon: typeof LayoutDa
   { key: 'reservations', label: 'Rezervasyonlar', icon: CalendarDays },
   { key: 'menu', label: 'Ürün & Kategori', icon: Coffee },
   { key: 'customers', label: 'Müşteriler', icon: Users },
+  { key: 'loyalty', label: 'Sadakat & Puan', icon: Gift },
   { key: 'staff', label: 'Personel Girişi', icon: UserCog },
   { key: 'reviews', label: 'Yorumlar', icon: Star },
   { key: 'gallery', label: 'Galeri', icon: ImageIcon },
@@ -354,6 +358,7 @@ export function AdminPage() {
         {activeTab === 'orders' && <AdminOrdersTab />}
         {activeTab === 'reservations' && <AdminReservationsTab />}
         {activeTab === 'customers' && <AdminCustomersTab />}
+        {activeTab === 'loyalty' && <AdminLoyaltyTab />}
         {activeTab === 'staff' && <AdminStaffTab />}
         {activeTab === 'reviews' && <AdminReviewsTab />}
         {activeTab === 'gallery' && <AdminGalleryTab />}

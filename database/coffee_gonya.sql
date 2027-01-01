@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash TEXT,
   role TEXT NOT NULL DEFAULT 'customer',
   status TEXT NOT NULL DEFAULT 'active',
+  points INTEGER NOT NULL DEFAULT 0,
   created_at TIMESTAMP NOT NULL DEFAULT NOW()
 );
 
@@ -59,6 +60,20 @@ CREATE TABLE IF NOT EXISTS product_extras (
   is_available BOOLEAN NOT NULL DEFAULT TRUE
 );
 
+CREATE TABLE IF NOT EXISTS rewards (
+  id SERIAL PRIMARY KEY,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  points_cost INTEGER NOT NULL,
+  type TEXT NOT NULL DEFAULT 'discount',
+  discount_kurus INTEGER NOT NULL DEFAULT 0,
+  product_id INTEGER REFERENCES products(id) ON DELETE SET NULL,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
 CREATE TABLE IF NOT EXISTS orders (
   id SERIAL PRIMARY KEY,
   order_number TEXT NOT NULL UNIQUE,
@@ -73,7 +88,11 @@ CREATE TABLE IF NOT EXISTS orders (
   payment_method TEXT NOT NULL DEFAULT 'pay_at_cafe',
   subtotal_kurus INTEGER NOT NULL,
   delivery_fee_kurus INTEGER NOT NULL DEFAULT 0,
+  discount_kurus INTEGER NOT NULL DEFAULT 0,
   total_kurus INTEGER NOT NULL,
+  reward_id INTEGER REFERENCES rewards(id) ON DELETE SET NULL,
+  reward_name_snapshot TEXT NOT NULL DEFAULT '',
+  points_spent INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'new',
   created_at TIMESTAMP NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMP NOT NULL DEFAULT NOW()
@@ -152,3 +171,29 @@ CREATE TABLE IF NOT EXISTS tables (
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMP NOT NULL DEFAULT NOW()
 );
+
+-- Sadakat ve puan sistemi (mevcut veritabanları için migration)
+CREATE TABLE IF NOT EXISTS loyalty_transactions (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  order_id INTEGER REFERENCES orders(id) ON DELETE SET NULL,
+  reward_id INTEGER REFERENCES rewards(id) ON DELETE SET NULL,
+  type TEXT NOT NULL,
+  points INTEGER NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  created_by_admin_id INTEGER REFERENCES admins(id) ON DELETE SET NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_loyalty_tx_user ON loyalty_transactions(user_id);
+CREATE INDEX IF NOT EXISTS idx_loyalty_tx_order ON loyalty_transactions(order_id);
+CREATE INDEX IF NOT EXISTS idx_loyalty_tx_created ON loyalty_transactions(created_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_loyalty_tx_order_type_unique
+  ON loyalty_transactions(order_id, type)
+  WHERE order_id IS NOT NULL AND type IN ('earn', 'redeem', 'refund', 'revoke');
+
+ALTER TABLE users ADD COLUMN IF NOT EXISTS points INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS discount_kurus INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS reward_id INTEGER REFERENCES rewards(id) ON DELETE SET NULL;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS reward_name_snapshot TEXT NOT NULL DEFAULT '';
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS points_spent INTEGER NOT NULL DEFAULT 0;

@@ -13,6 +13,7 @@ import {
   products,
   reservations,
   reviews,
+  rewards,
   settings,
 } from './schema.ts';
 
@@ -49,6 +50,8 @@ export async function runSeed() {
     reservation_capacity: '28',
     reservation_hours: '09:00,10:30,12:00,13:30,15:00,16:30,18:00,19:30,21:00',
     orders_enabled: 'true',
+    loyalty_enabled: 'true',
+    loyalty_earn_rate: '1',
   };
 
   for (const [key, value] of Object.entries(defaultSettings)) {
@@ -321,6 +324,55 @@ export async function runSeed() {
         );
       }
     }
+  }
+
+  // 3b. Sadakat ödülleri (yalnızca tablo boşsa)
+  const existingRewards = await db.select({ id: rewards.id }).from(rewards).limit(1);
+  if (existingRewards.length === 0) {
+    const findProductId = async (slug: string) => {
+      const [row] = await db.select({ id: products.id }).from(products).where(eq(products.slug, slug)).limit(1);
+      return row?.id ?? null;
+    };
+    const latteId = await findProductId('latte');
+    const sanSebastianId = await findProductId('san-sebastian');
+
+    const defaultRewards: Array<typeof rewards.$inferInsert> = [
+      {
+        name: '50 ₺ İndirim',
+        description: 'Sipariş toplamından 50 ₺ indirim kazanın.',
+        pointsCost: 300,
+        type: 'discount',
+        discountKurus: 5000,
+        productId: null,
+        isActive: true,
+        sortOrder: 1,
+      },
+    ];
+    if (latteId) {
+      defaultRewards.push({
+        name: 'Ücretsiz Latte',
+        description: 'Siparişinizdeki bir Latte bizden.',
+        pointsCost: 400,
+        type: 'free_product',
+        discountKurus: 0,
+        productId: latteId,
+        isActive: true,
+        sortOrder: 2,
+      });
+    }
+    if (sanSebastianId) {
+      defaultRewards.push({
+        name: 'Ücretsiz San Sebastian',
+        description: 'Siparişinizdeki bir San Sebastian bizden.',
+        pointsCost: 600,
+        type: 'free_product',
+        discountKurus: 0,
+        productId: sanSebastianId,
+        isActive: true,
+        sortOrder: 3,
+      });
+    }
+    await db.insert(rewards).values(defaultRewards);
   }
 
   // 4. Cafe Tables (1 to 10) for QR digital menu
