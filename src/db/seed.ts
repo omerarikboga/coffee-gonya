@@ -7,11 +7,8 @@ import {
   cafeTables,
   categories,
   gallery,
-  orderItems,
-  orders,
   productExtras,
   products,
-  reservations,
   reviews,
   rewards,
   settings,
@@ -430,87 +427,6 @@ export async function runSeed() {
       { title: 'Taze San Sebastian Cheesecake', category: 'Tatlılar', imageUrl: IMG_CAKE, altText: 'Çikolata soslu San Sebastian cheesecake dilimi', sortOrder: 4 },
       { title: 'Soğuk Demleme ve Ice Latte', category: 'Kahve', imageUrl: IMG_ICED, altText: 'Buzlu latte cam bardakta servis', sortOrder: 5 },
       { title: 'İmza Stoneware Latte', category: 'Kahve', imageUrl: IMG_LATTE, altText: 'Rozetta desenli latte art fincanı', sortOrder: 6 },
-    ]);
-  }
-
-  // 7. Sample orders & reservations for realistic initial Admin Dashboard charts
-  const existingOrders = await db.select({ id: orders.id }).from(orders).limit(1);
-  if (existingOrders.length === 0) {
-    const now = Date.now();
-    const dayMs = 24 * 60 * 60 * 1000;
-    const sampleOrders = [
-      { code: 'CG-261221-1041', name: 'Ayşe Kaya', phone: '0532 100 20 30', type: 'pickup', status: 'delivered', daysAgo: 4, items: [{ name: 'Latte', price: 13500, qty: 2 }, { name: 'San Sebastian', price: 21500, qty: 1 }] },
-      { code: 'CG-261222-1042', name: 'Caner Öztürk', phone: '0544 210 33 44', type: 'delivery', status: 'delivered', daysAgo: 3, items: [{ name: 'Cold Brew', price: 15500, qty: 2 }, { name: 'Brownie', price: 16500, qty: 1 }] },
-      { code: 'CG-261223-1043', name: 'Selin Arslan', phone: '0505 332 45 67', type: 'pickup', status: 'delivered', daysAgo: 2, items: [{ name: 'Türk Kahvesi', price: 9500, qty: 2 }, { name: 'Cheesecake', price: 18500, qty: 1 }] },
-      { code: 'CG-261224-1044', name: 'Emre Çelik', phone: '0533 888 12 19', type: 'delivery', status: 'ready', daysAgo: 1, items: [{ name: 'Americano', price: 11500, qty: 2 }, { name: 'San Sebastian', price: 21500, qty: 2 }] },
-      { code: 'CG-261225-1045', name: 'Deniz Aksoy', phone: '0555 741 90 12', type: 'dine_in', status: 'preparing', daysAgo: 0, table: 5, items: [{ name: 'Ice Latte', price: 14500, qty: 1 }, { name: 'Tereyağlı Kruvasan', price: 12000, qty: 1 }] },
-    ];
-
-    for (const o of sampleOrders) {
-      const subtotal = o.items.reduce((s, it) => s + it.price * it.qty, 0);
-      const fee = o.type === 'delivery' ? 3500 : 0;
-      const created = new Date(now - o.daysAgo * dayMs);
-      const [inserted] = await db
-        .insert(orders)
-        .values({
-          orderNumber: o.code,
-          tableNumber: o.table ?? null,
-          customerName: o.name,
-          customerPhone: o.phone,
-          orderType: o.type,
-          address: o.type === 'delivery' ? 'Selçuklu / Konya' : '',
-          paymentMethod: o.type === 'delivery' ? 'cash_on_delivery' : 'pay_at_cafe',
-          subtotalKurus: subtotal,
-          deliveryFeeKurus: fee,
-          totalKurus: subtotal + fee,
-          status: o.status,
-          createdAt: created,
-          updatedAt: created,
-        })
-        .returning({ id: orders.id });
-
-      if (inserted) {
-        await db.insert(orderItems).values(
-          o.items.map((it) => ({
-            orderId: inserted.id,
-            productNameSnapshot: it.name,
-            unitPriceKurus: it.price,
-            extrasSnapshot: [],
-            extrasTotalKurus: 0,
-            quantity: it.qty,
-            lineTotalKurus: it.price * it.qty,
-          })),
-        );
-      }
-    }
-  }
-
-  const existingReservations = await db.select({ id: reservations.id }).from(reservations).limit(1);
-  if (existingReservations.length === 0) {
-    const today = new Date().toISOString().slice(0, 10);
-    await db.insert(reservations).values([
-      {
-        reservationNumber: 'RZ-261225-2011',
-        customerName: 'Fatma Şahin',
-        customerPhone: '0530 412 55 88',
-        customerEmail: 'fatma@example.com',
-        date: today,
-        time: '15:00',
-        guestCount: 4,
-        specialRequest: 'Pencere kenarı tercih ediyoruz.',
-        status: 'confirmed',
-      },
-      {
-        reservationNumber: 'RZ-261225-2012',
-        customerName: 'Kerem Aydın',
-        customerPhone: '0541 620 77 11',
-        customerEmail: 'kerem@example.com',
-        date: today,
-        time: '19:30',
-        guestCount: 2,
-        specialRequest: '',
-        status: 'pending',
-      },
     ]);
   }
 
